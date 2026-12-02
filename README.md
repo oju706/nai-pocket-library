@@ -8,6 +8,12 @@
 
 「在 App 内打开官网」会在独立的网页页签保留站点自己的搜索、登录和浏览方式。Gelbooru 的图库接口需要用户 ID 和 API Key，直接打开官网可使用站点自己的访问方式。来源选择参考 [NAI Launcher v4.3.1](https://github.com/Aaalice233/Aaalice_NAI_Launcher/releases/tag/v4.3.1)。
 
+## 1.3.33 · Android 和 Windows
+
+- 从「同人角色 → 同人图鉴」按作品、性别、发色和瞳色找角色。可以随机选人、换装，并把角色提示词带入画风串工作台。
+- 同人图鉴打开时跟随数据仓库同步。v3.6.0 有 130,492 个角色和 15,464 套服装。安装后可以离线使用，也可以导入本地图鉴压缩包。 [图鉴仓库](https://github.com/oju706/fanwork-atlas)
+- 已安装的 D 站中英词典在联网启动时每天检查新版。校验通过后替换旧数据库，平时仍使用原标签复制和搜图。 [ffdkj 词典](https://github.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table)
+
 ## 1.3.32 · Android 和 Windows
 
 - 安装后即可查阅内置 v11.0 画面标签字典的 8,452 条标签。原图参数和粘贴提示词可自动匹配释义与用法。
@@ -160,7 +166,7 @@
 
 ## 构建与发布
 
-当前安卓版本为 1.3.32（versionCode 33），包名为 `app.nai.pocketlibrary`。构建使用 Windows 上的 PowerShell、JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。Windows 便携版的构建入口是 `desktop/build.ps1`。
+当前安卓版本为 1.3.33（versionCode 34），包名为 `app.nai.pocketlibrary`。构建使用 Windows 上的 PowerShell、JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。Windows 便携版的构建入口是 `desktop/build.ps1`。
 
 脚本使用下面的便携工具目录。可用 `-ToolCache` 指定目录位置。
 

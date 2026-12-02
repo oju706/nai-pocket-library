@@ -31,14 +31,14 @@ import (
 
 const (
 	appID       = "nai-pocket-library.desktop"
-	appVersion  = "1.3.32"
+	appVersion  = "1.3.33"
 	desktopPort = 17619
 
 	desktopWindowQuery        = "window"
 	desktopWindowMarkerLength = 32
 	desktopReopenHeader       = "X-NAI-Pocket-Reopen"
 
-	contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-src https://novelai.quicktagcloud.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src blob:; frame-src https://novelai.quicktagcloud.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 	maxHeaderBytes        = 64 * 1024
 	maxErrorBody          = 64 * 1024
 )
@@ -542,6 +542,9 @@ func (app *application) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 	case "/api/nax.json":
 		app.serveNAXCatalog(writer, request)
 		return
+	case fanworkManifestRoute, fanworkPackRoute:
+		app.serveFanworkAtlas(writer, request)
+		return
 	case "/api/gallery-packs.json", "/api/online-pack.json":
 		app.onlinePacks.ServeHTTP(writer, request)
 		return
@@ -614,8 +617,8 @@ func (app *application) serveLocalPost(writer http.ResponseWriter, request *http
 	limit := int64(256 * 1024)
 	timeout := 10 * time.Second
 	switch request.URL.Path {
-	case "/api/tag-dictionary/install":
-		timeout = 5 * time.Minute
+	case "/api/tag-dictionary/install", "/api/tag-dictionary/update":
+		timeout = 6 * time.Minute
 		handler = app.dictionary
 	case "/api/tag-dictionary/remove", "/api/tag-dictionary/lookup":
 		handler = app.dictionary

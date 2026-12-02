@@ -45,6 +45,15 @@ if (-not (Test-Path -LiteralPath $visualTagsDefaultPath -PathType Leaf)) {
 $visualTagsDefault = [Convert]::ToBase64String([IO.File]::ReadAllBytes($visualTagsDefaultPath))
 $packagedCoreStatePath = Join-Path $web 'core-state.js'
 $packagedCoreState = [IO.File]::ReadAllText($packagedCoreStatePath)
+$indexPath = Join-Path $web 'index.html'
+$packagedIndex = [IO.File]::ReadAllText($indexPath)
+foreach ($script in @('fanwork-atlas-store.js', 'fanwork-atlas.js')) {
+    $source = Join-Path (Join-Path $project 'web') $script
+    $packagedCoreState += [Environment]::NewLine + [IO.File]::ReadAllText($source)
+    $scriptTag = '  <script src="./' + $script + '" defer></script>'
+    $packagedIndex = [regex]::Replace($packagedIndex, [regex]::Escape($scriptTag) + '\r?\n', '')
+}
+[IO.File]::WriteAllText($indexPath, $packagedIndex)
 $injection = [Environment]::NewLine + "window.PocketApp.visualTagsDefault = '" +
     $visualTagsDefault + "';" + [Environment]::NewLine
 [IO.File]::WriteAllText($packagedCoreStatePath, $packagedCoreState + $injection,

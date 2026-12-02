@@ -50,6 +50,7 @@ public final class MainActivity extends Activity {
     private static final int PICK_GALLERY = 33;
     private static final int PICK_ONLINE_EXPORT = 34;
     private static final int PICK_SHARED_STYLE = 35;
+    private static final int PICK_FANWORK_ATLAS = 36;
     private static final int GALLERY_BATCH_LIMIT = 40;
     private static final int COPY_LIMIT = 256 * 1024;
     private static final String PACK_CACHE_LIMIT = "limit-mib";
@@ -78,6 +79,7 @@ public final class MainActivity extends Activity {
     private AppUpdates updates;
     private AppUpdateInstaller installer;
     private LibraryBackup backup;
+    private FanworkAtlas fanworkAtlas;
     private ImagePrompts imagePrompts;
     private GalleryStore gallery;
     private OnlinePacks.Export onlineExport;
@@ -105,6 +107,7 @@ public final class MainActivity extends Activity {
         updates = new AppUpdates(this);
         installer = new AppUpdateInstaller(this);
         backup = new LibraryBackup(this, this::send);
+        fanworkAtlas = new FanworkAtlas(getContentResolver(), getCacheDir());
         imagePrompts = new ImagePrompts(this, this::send);
         gallery = GalleryStore.get(this);
         FrameLayout frame = new FrameLayout(this);
@@ -158,6 +161,9 @@ public final class MainActivity extends Activity {
             if ("/index.html".equals(path)) return response("text/html", getAssets().open("index.html"), false);
             if ("/style.css".equals(path)) return response("text/css", getAssets().open("style.css"), false);
             if ("/core-state.js".equals(path)) return response("text/javascript", getAssets().open("core-state.js"), false);
+            if ("/fanwork-atlas-store.js".equals(path) || "/fanwork-atlas.js".equals(path)) {
+                return response("text/javascript", getAssets().open(path.substring(1)), false);
+            }
             if ("/visual-tags-default.json.gz".equals(path)) {
                 return response("application/gzip", getAssets().open("visual-tags-default.json.gz"), false);
             }
@@ -174,6 +180,14 @@ public final class MainActivity extends Activity {
             if (path != null && path.startsWith(LibraryBackup.VISUAL_TAGS_ROUTE)) {
                 InputStream content = backup.takeVisualTags(path);
                 return content == null ? unavailable() : response("application/json", content, false);
+            }
+            if (FanworkAtlas.MANIFEST_ROUTE.equals(path)) return response("application/json", fanworkAtlas.manifest(), false);
+            if (FanworkAtlas.PACK_ROUTE.equals(path)) {
+                return response("application/gzip", fanworkAtlas.pack(url.getQueryParameter("file")), false);
+            }
+            if (path != null && path.startsWith(FanworkAtlas.IMPORT_ROUTE)) {
+                InputStream stream = fanworkAtlas.openLocal(path);
+                return stream == null ? unavailable() : response("application/gzip", stream, false);
             }
             if ("/api/tag-gallery/posts".equals(path) || "/api/tag-gallery/tags".equals(path)) {
                 return tagGallerySearch(url, path.endsWith("/posts"));
@@ -490,6 +504,9 @@ public final class MainActivity extends Activity {
                 case "pickImage":
                     choose(id, PICK_IMAGE, "image/*");
                     return;
+                case "importFanworkAtlas":
+                    choose(id, PICK_FANWORK_ATLAS, "*/*");
+                    return;
                 case "importPack":
                     choose(id, PICK_PACK, "*/*");
                     return;
@@ -516,6 +533,7 @@ public final class MainActivity extends Activity {
                     dictionaryLookups.execute(() -> tagDictionaryAction(id, action, value));
                     return;
                 case "tagDictionaryInstall":
+                case "tagDictionaryUpdate":
                 case "tagDictionaryRemove":
                     dictionaryDownloads.execute(() -> tagDictionaryAction(id, action, value));
                     return;
@@ -569,7 +587,9 @@ public final class MainActivity extends Activity {
     private void tagDictionaryAction(int id, String action, String value) {
         try {
             Object result;
-            if ("tagDictionaryInstall".equals(action)) result = tagDictionary.install();
+            if ("tagDictionaryInstall".equals(action) || "tagDictionaryUpdate".equals(action)) {
+                result = tagDictionary.install("tagDictionaryUpdate".equals(action));
+            }
             else if ("tagDictionaryRemove".equals(action)) result = tagDictionary.remove();
             else if ("tagDictionaryLookup".equals(action)) result = tagDictionary.lookup(value);
             else result = tagDictionary.status();
@@ -1102,6 +1122,15 @@ public final class MainActivity extends Activity {
                     runOnUiThread(() -> { picker = 0; send(id, null, sharedStyleError(failure)); });
                 }
             });
+            return;
+        }
+        if (code == PICK_FANWORK_ATLAS) {
+            picker = 0;
+            try {
+                send(id, fanworkAtlas.selectLocal(uri), null);
+            } catch (org.json.JSONException failure) {
+                send(id, null, "无法打开所选图鉴。");
+            }
             return;
         }
         files.execute(() -> {

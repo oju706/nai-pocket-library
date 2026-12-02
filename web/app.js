@@ -533,12 +533,15 @@ const tagDictionaryWaiters = new Set();
 let tagDictionaryFlushTimer = 0;
 let tagDictionaryFlushRunning = false;
 let tagDictionaryGeneration = 0;
+let tagDictionarySync = null;
+let tagDictionaryLastAttempt = 0;
 const tagDictionaryBatchSize = 200;
+const tagDictionaryLastCheckKey = 'pocket-tag-dictionary-last-check-v1';
 
 async function tagDictionaryRequest(action, keys = []) {
   if (!desktopApp) return native(action, action === 'tagDictionaryLookup' ? JSON.stringify(keys) : null);
   const path = {
-    tagDictionaryStatus: 'status', tagDictionaryInstall: 'install',
+    tagDictionaryStatus: 'status', tagDictionaryInstall: 'install', tagDictionaryUpdate: 'update',
     tagDictionaryRemove: 'remove', tagDictionaryLookup: 'lookup',
   }[action];
   const method = path === 'status' ? 'GET' : 'POST';
@@ -641,6 +644,37 @@ function tagDictionaryClearCache() {
   tagDictionaryWaiters.clear();
 }
 
+async function synchronizeTagDictionary(automatic = false) {
+  if (tagDictionarySync) {
+    const result = await tagDictionarySync.catch(() => null);
+    if (automatic || result?.installed) return result;
+    if (tagDictionarySync) return tagDictionarySync;
+  }
+  const action = automatic ? 'tagDictionaryUpdate' : 'tagDictionaryInstall';
+  tagDictionarySync = tagDictionaryRequest(action).then((result) => {
+    if (result?.changed) {
+      tagDictionaryClearCache();
+      if (desktopApp) renderList();
+    }
+    return result;
+  }).finally(() => { tagDictionarySync = null; });
+  return tagDictionarySync;
+}
+
+function checkAutomaticTagDictionaryUpdate() {
+  if ((!window.Pocket && !desktopApp) || navigator.onLine === false || tagDictionarySync) return;
+  const now = Date.now();
+  if (now >= tagDictionaryLastAttempt && now - tagDictionaryLastAttempt < 5 * 60 * 1000) return;
+  const lastCheck = Number(readJsonStorageOr(tagDictionaryLastCheckKey, 0));
+  if (lastCheck <= now && now - lastCheck < 24 * 60 * 60 * 1000) return;
+  tagDictionaryLastAttempt = now;
+  synchronizeTagDictionary(true).then(() => {
+    writeJsonStorage(tagDictionaryLastCheckKey, Date.now());
+  }).catch(() => {
+    // Keep the current dictionary available when the upstream check fails.
+  });
+}
+
 function tagDictionaryAppend(target, name, guard = null) {
   const key = tagDictionaryKey(name);
   if (!target || !key) return null;
@@ -677,7 +711,7 @@ function showTagDictionarySettings(back = null) {
   openScreen('中文标签词典', back);
   const revision = screenRevision;
   const section = toolSection('ffdkj 丹波鲁中英词典',
-    '可选下载约 25 MB 的本地词典，用于在原始标签旁显示中文。词典不会打包进 App；点击下载后从 GitHub 获取并校验，安装后即可离线使用。');
+    '首次下载约 24 MB，安装后可离线查词。App 联网启动时每天检查一次，有新版会下载、校验并自动更新。');
   const status = node('p', 'detail-note tag-dictionary-status', '正在读取安装状态…');
   status.setAttribute('aria-live', 'polite');
   const controls = node('div', 'tool-actions');
@@ -717,15 +751,11 @@ function showTagDictionarySettings(back = null) {
       controls.append(node('span', 'muted', '浏览器预览不安装本地词典，请在 Android App 中使用。'));
       return;
     }
-    let installLabel = failure ? '重试下载并安装（约 25 MB）' : '下载并安装（约 25 MB）';
-    if (info?.installed) installLabel = info.updateAvailable ? '更新词典（约 25 MB）' : '校验安装';
+    let installLabel = failure ? '重试安装词典' : '下载并安装（约 24 MB）';
+    if (info?.installed) installLabel = '检查词典更新';
     const install = button(busy ? busyLabel : installLabel, 'primary', async () => {
-      if (info?.installed && !info.updateAvailable) {
-        await runDictionaryAction('tagDictionaryStatus', '正在校验本机词典…', '中文标签词典状态正常');
-        return;
-      }
-      await runDictionaryAction('tagDictionaryInstall', '正在下载并校验词典…',
-        info?.updateAvailable ? '中文标签词典已更新' : '中文标签词典已安装');
+      await runDictionaryAction('tagDictionaryInstall', '正在检查仓库，发现新版后自动安装…',
+        info?.installed ? '中文标签词典已更新' : '中文标签词典已安装');
     });
     install.disabled = busy || readingStatus;
     controls.append(install);
@@ -744,14 +774,15 @@ function showTagDictionarySettings(back = null) {
     failure = '';
     renderStatus();
     try {
-      const result = await tagDictionaryRequest(action);
-      if (action === 'tagDictionaryInstall' || action === 'tagDictionaryRemove') {
+      const result = action === 'tagDictionaryInstall'
+        ? await synchronizeTagDictionary() : await tagDictionaryRequest(action);
+      if (action === 'tagDictionaryRemove') {
         tagDictionaryClearCache();
         if (desktopApp) renderList();
       }
       if (revision !== screenRevision) return;
       info = result;
-      toast(successMessage);
+      toast(action === 'tagDictionaryInstall' && !result?.changed ? '已是最新词典' : successMessage);
     } catch (error) {
       if (revision !== screenRevision) return;
       failure = error?.message || '词典操作失败，请重试。';
@@ -1767,6 +1798,9 @@ function render() {
   filters.replaceChildren();
   const resourceTabs = byId('resource-tabs');
   resourceTabs.replaceChildren();
+  if (state.section === 'character') {
+    resourceTabs.append(button('同人图鉴', 'soft compact', () => window.PocketApp.fanworkAtlas.open()));
+  }
   if (state.section === 'artist' && state.mode === 'online') {
     const entryGroup = node('div', 'resource-entry-group');
     entryGroup.setAttribute('role', 'group');
@@ -3208,7 +3242,14 @@ window.PocketBack = () => {
   if (state.mode === 'online') { chooseMode('personal'); return true; }
   return false;
 };
-window.PocketForeground = checkAutomaticUpdate;
+window.PocketForeground = () => {
+  checkAutomaticUpdate();
+  checkAutomaticTagDictionaryUpdate();
+};
+window.addEventListener('online', checkAutomaticTagDictionaryUpdate);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) checkAutomaticTagDictionaryUpdate();
+});
 
 state.galleryPacks = readCachedGalleryPacks() || galleryPacksFallback;
 ensureKorean();
@@ -3218,4 +3259,5 @@ loadPersonal();
 loadPacks();
 checkForSavedDirectory();
 checkAutomaticUpdate();
+checkAutomaticTagDictionaryUpdate();
 if (desktopApp) setupWindowsFeatures();

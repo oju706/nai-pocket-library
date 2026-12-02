@@ -885,7 +885,11 @@ function openArtistChainWorkbench({
   const comparisonGrid = node('div', 'artist-chain-compare-grid');
   comparison.append(comparisonHeading, comparisonStatus, comparisonGrid);
 
-  workbench.append(intro, modelControls, copiesSection, layout, comparison);
+  const testCharacter = window.PocketApp.fanworkAtlas.workbenchPanel({
+    getStylePrompt: () => artistChainPrompt(draft.drafts[activeModel]),
+    reopen: () => openArtistChainWorkbench({ back, defaultModel: activeModel }),
+  });
+  workbench.append(intro, modelControls, testCharacter, copiesSection, layout, comparison);
   body.append(workbench);
   const galleryButton = button('用当前画风串找图', 'soft', () => {
     const value = draft.drafts[activeModel].filter((item) => !item.disabled)

@@ -4,8 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,9 +23,7 @@ import (
 )
 
 const (
-	desktopDictionarySourceURL = "https://raw.githubusercontent.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table/" +
-		"2ffcb019bae6d237f4a90cc1e462a967664eeb46/tag.sqlite"
-	desktopDictionaryRepository = "https://github.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table"
+	desktopDictionaryRepository = "https://github.com/" + dictionaryGitHubRepo
 	desktopDictionaryVersion    = "2026-11-20"
 	desktopDictionarySHA256     = "ec9c74d15c88736f41ac45256be11582c8400296345b5d0fb84394f7354549ee"
 	desktopDictionaryBytes      = int64(24997888)
@@ -48,11 +44,13 @@ const (
 const (
 	desktopDictionaryStatusRoute  = "/api/tag-dictionary/status"
 	desktopDictionaryInstallRoute = "/api/tag-dictionary/install"
+	desktopDictionaryUpdateRoute  = "/api/tag-dictionary/update"
 	desktopDictionaryRemoveRoute  = "/api/tag-dictionary/remove"
 	desktopDictionaryLookupRoute  = "/api/tag-dictionary/lookup"
 )
 
 var desktopDictionaryAssetHosts = map[string]bool{
+	"raw.githubusercontent.com":            true,
 	"release-assets.githubusercontent.com": true,
 	"objects.githubusercontent.com":        true,
 }
@@ -61,8 +59,7 @@ type desktopDictionary struct {
 	directory string
 	database  string
 
-	expectedBytes  int64
-	expectedSHA256 string
+	client *http.Client
 
 	// operation serializes install and removal. Lookups deliberately do not use
 	// this lock, so an installed dictionary remains usable during a download.
@@ -72,13 +69,9 @@ type desktopDictionary struct {
 	// only for local file/schema work and never while downloading.
 	dbMu             sync.Mutex
 	validatedTable   string
-	validatedVersion string
+	validatedRelease dictionarySnapshot
 	validatedBytes   int64
 	validatedMod     time.Time
-
-	// downloadForTest lets tests stage a local synthetic database without
-	// opening a network connection.
-	downloadForTest func(context.Context, string) error
 }
 
 type desktopDictionaryStatus struct {
@@ -88,7 +81,9 @@ type desktopDictionaryStatus struct {
 	Bytes            int64  `json:"bytes"`
 	ExpectedBytes    int64  `json:"expectedBytes"`
 	Version          string `json:"version"`
-	SHA256           string `json:"sha256"`
+	Revision         string `json:"revision,omitempty"`
+	Changed          bool   `json:"changed,omitempty"`
+	digest           string
 	Source           string `json:"source"`
 	Repository       string `json:"repository"`
 	License          string `json:"license"`
@@ -97,10 +92,9 @@ type desktopDictionaryStatus struct {
 func newDesktopDictionary(cacheRoot string) *desktopDictionary {
 	directory := filepath.Join(cacheRoot, "tag-dictionary")
 	return &desktopDictionary{
-		directory:      directory,
-		database:       filepath.Join(directory, "tag.sqlite"),
-		expectedBytes:  desktopDictionaryBytes,
-		expectedSHA256: desktopDictionarySHA256,
+		directory: directory,
+		database:  dictionaryInstalledPath(directory),
+		client:    newDesktopDictionaryClient(),
 	}
 }
 
@@ -122,11 +116,11 @@ func (d *desktopDictionary) ServeHTTP(writer http.ResponseWriter, request *http.
 			return
 		}
 		writeBytes(writer, request, http.StatusOK, "application/json; charset=utf-8", data)
-	case desktopDictionaryInstallRoute:
+	case desktopDictionaryInstallRoute, desktopDictionaryUpdateRoute:
 		if !desktopDictionaryMethod(writer, request, http.MethodPost) {
 			return
 		}
-		status, err := d.install(request.Context())
+		status, err := d.install(request.Context(), request.URL.Path == desktopDictionaryUpdateRoute)
 		if err != nil {
 			writeRouteFailure(writer, request, err)
 			return
@@ -202,10 +196,9 @@ func (d *desktopDictionary) status() (desktopDictionaryStatus, error) {
 	defer d.dbMu.Unlock()
 
 	status := desktopDictionaryStatus{
-		ExpectedBytes: d.expectedBytes,
-		Version:       desktopDictionaryVersion,
-		SHA256:        d.expectedSHA256,
-		Source:        desktopDictionarySourceURL,
+		ExpectedBytes: currentDictionarySnapshot.Bytes,
+		Version:       currentDictionarySnapshot.version(),
+		Source:        currentDictionarySnapshot.URL,
 		Repository:    desktopDictionaryRepository,
 		License:       desktopDictionaryLicense,
 	}
@@ -227,19 +220,36 @@ func (d *desktopDictionary) status() (desktopDictionaryStatus, error) {
 		return status, nil
 	}
 	status.Installed = table != ""
-	status.InstalledVersion = d.validatedVersion
-	status.UpdateAvailable = status.Installed && status.InstalledVersion != status.Version
+	status.InstalledVersion = d.validatedRelease.version()
+	status.Revision = d.validatedRelease.Revision
+	status.digest = d.validatedRelease.Digest
+	status.UpdateAvailable = status.Installed && status.Revision < currentDictionarySnapshot.Revision
+	if status.Installed && !status.UpdateAvailable {
+		status.Version = status.InstalledVersion
+		status.ExpectedBytes = status.Bytes
+	}
 	return status, nil
 }
 
-func (d *desktopDictionary) install(ctx context.Context) (desktopDictionaryStatus, error) {
+func (d *desktopDictionary) install(ctx context.Context, installedOnly bool) (desktopDictionaryStatus, error) {
 	if !d.operation.TryLock() {
 		return desktopDictionaryStatus{}, desktopDictionaryBusy()
 	}
 	defer d.operation.Unlock()
 
-	if status, err := d.status(); err != nil || (status.Installed && !status.UpdateAvailable) {
+	status, err := d.status()
+	if err != nil || (installedOnly && !status.Installed) {
 		return status, err
+	}
+	release, err := d.latestSnapshot(ctx)
+	if err != nil && status.Installed && !status.UpdateAvailable {
+		return status, desktopDictionaryPublicError("暂时无法检查词典仓库，当前词典仍可使用。", err)
+	}
+	if release.Revision < currentDictionarySnapshot.Revision {
+		release = currentDictionarySnapshot
+	}
+	if status.Installed && (status.Revision >= release.Revision || status.digest == release.Digest) {
+		return status, nil
 	}
 	if err := os.MkdirAll(d.directory, 0o700); err != nil {
 		return desktopDictionaryStatus{}, desktopDictionaryPublicError("无法创建中文标签词典目录。", err)
@@ -260,29 +270,30 @@ func (d *desktopDictionary) install(ctx context.Context) (desktopDictionaryStatu
 	}
 	defer os.Remove(temporaryName)
 
-	if d.downloadForTest != nil {
-		err = d.downloadForTest(ctx, temporaryName)
-	} else {
-		err = d.download(ctx, temporaryName)
-	}
+	err = d.download(ctx, temporaryName, release)
 	if err != nil {
 		return desktopDictionaryStatus{}, desktopDictionaryPublicError("中文标签词典下载失败，未安装。", err)
 	}
-	table, err := d.validateDownload(temporaryName)
+	table, err := validateDesktopDictionarySnapshot(temporaryName, release)
 	if err != nil {
 		return desktopDictionaryStatus{}, desktopDictionaryPublicError("中文标签词典校验失败，未安装。", err)
 	}
 
 	d.dbMu.Lock()
-	err = os.Rename(temporaryName, d.database)
+	next := filepath.Join(d.directory, release.filename())
+	err = os.Rename(temporaryName, next)
 	if err == nil {
-		d.rememberValidationLocked(table, desktopDictionaryVersion)
+		d.database = next
+		d.rememberValidationLocked(table, release)
+		_ = removeDictionarySnapshots(d.directory, filepath.Base(next))
 	}
 	d.dbMu.Unlock()
 	if err != nil {
 		return desktopDictionaryStatus{}, desktopDictionaryPublicError("无法提交已校验的中文标签词典。", err)
 	}
-	return d.status()
+	status, err = d.status()
+	status.Changed = err == nil && status.Installed
+	return status, err
 }
 
 func (d *desktopDictionary) remove() error {
@@ -293,9 +304,10 @@ func (d *desktopDictionary) remove() error {
 
 	d.dbMu.Lock()
 	defer d.dbMu.Unlock()
-	if err := os.Remove(d.database); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := removeDictionarySnapshots(d.directory, ""); err != nil {
 		return desktopDictionaryPublicError("无法卸载中文标签词典。", err)
 	}
+	d.database = filepath.Join(d.directory, "tag.sqlite")
 	d.forgetValidationLocked()
 	return nil
 }
@@ -407,67 +419,54 @@ func (d *desktopDictionary) validatedTableLocked(info os.FileInfo) (string, erro
 		d.validatedMod.Equal(info.ModTime()) {
 		return d.validatedTable, nil
 	}
-	version, expectedBytes, expectedSHA256 := desktopDictionaryVersion, d.expectedBytes, d.expectedSHA256
-	if info.Size() == desktopDictionaryPreviousBytes && info.Size() != d.expectedBytes {
-		version, expectedBytes, expectedSHA256 = desktopDictionaryPreviousVersion, desktopDictionaryPreviousBytes, desktopDictionaryPreviousSHA256
+	release, dynamic := dictionarySnapshotFromFilename(filepath.Base(d.database), info.Size())
+	if !dynamic {
+		release = dictionarySnapshot{
+			Revision: "20261120000000", Label: desktopDictionaryVersion,
+			Bytes: desktopDictionaryBytes, Digest: desktopDictionarySHA256,
+		}
+		if info.Size() == desktopDictionaryPreviousBytes {
+			release = dictionarySnapshot{
+				Revision: "20261101000000", Label: desktopDictionaryPreviousVersion,
+				Bytes: desktopDictionaryPreviousBytes, Digest: desktopDictionaryPreviousSHA256,
+			}
+		}
 	}
-	table, err := validateDesktopDictionaryFile(d.database, expectedBytes, expectedSHA256)
+	table, err := validateDesktopDictionarySnapshot(d.database, release)
 	if err != nil {
 		return "", err
 	}
-	d.rememberValidationLocked(table, version)
+	d.rememberValidationLocked(table, release)
 	return table, nil
 }
 
-func (d *desktopDictionary) rememberValidationLocked(table, version string) {
+func (d *desktopDictionary) rememberValidationLocked(table string, release dictionarySnapshot) {
 	info, err := os.Stat(d.database)
 	if err != nil || !info.Mode().IsRegular() {
 		d.forgetValidationLocked()
 		return
 	}
 	d.validatedTable = table
-	d.validatedVersion = version
+	d.validatedRelease = release
 	d.validatedBytes = info.Size()
 	d.validatedMod = info.ModTime()
 }
 
 func (d *desktopDictionary) forgetValidationLocked() {
 	d.validatedTable = ""
-	d.validatedVersion = ""
+	d.validatedRelease = dictionarySnapshot{}
 	d.validatedBytes = 0
 	d.validatedMod = time.Time{}
 }
 
-func (d *desktopDictionary) validateDownload(filename string) (string, error) {
-	return validateDesktopDictionaryFile(filename, d.expectedBytes, d.expectedSHA256)
-}
-
-func validateDesktopDictionaryFile(filename string, expectedBytes int64, expectedSHA256 string) (string, error) {
-	info, err := os.Stat(filename)
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() || info.Size() != expectedBytes {
-		return "", errors.New("词典文件大小与发行信息不一致")
-	}
-	digest, err := desktopDictionaryFileSHA256(filename)
-	if err != nil {
-		return "", err
-	}
-	if !strings.EqualFold(digest, expectedSHA256) {
-		return "", errors.New("词典 SHA-256 与发行信息不一致")
-	}
-	return desktopDictionaryTable(filename)
-}
-
-func (d *desktopDictionary) download(ctx context.Context, destination string) error {
-	parsed, err := url.Parse(desktopDictionarySourceURL)
-	if err != nil || parsed.String() != desktopDictionarySourceURL {
+func (d *desktopDictionary) download(ctx context.Context, destination string, release dictionarySnapshot) error {
+	parsed, err := url.Parse(release.URL)
+	if err != nil || !desktopDictionaryAllowedAssetURL(parsed) {
 		return errors.New("中文标签词典下载地址无效")
 	}
 	deadline, cancel := context.WithTimeout(ctx, desktopDictionaryDownloadTimeout)
 	defer cancel()
-	request, err := http.NewRequestWithContext(deadline, http.MethodGet, desktopDictionarySourceURL, nil)
+	request, err := http.NewRequestWithContext(deadline, http.MethodGet, release.URL, nil)
 	if err != nil {
 		return err
 	}
@@ -475,32 +474,7 @@ func (d *desktopDictionary) download(ctx context.Context, destination string) er
 	request.Header.Set("Accept-Encoding", "identity")
 	request.Header.Set("User-Agent", "NAI-Pocket-Library-Tag-Dictionary")
 
-	transport := &http.Transport{
-		Proxy:                 desktopUpstreamProxy,
-		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		TLSHandshakeTimeout:   15 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
-		ExpectContinueTimeout: time.Second,
-		DisableCompression:    true,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          2,
-		MaxIdleConnsPerHost:   2,
-	}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   desktopDictionaryDownloadTimeout,
-		CheckRedirect: func(next *http.Request, via []*http.Request) error {
-			if len(via) > desktopDictionaryMaxRedirects {
-				return errors.New("中文标签词典下载重定向次数过多")
-			}
-			if !desktopDictionaryAllowedAssetURL(next.URL) {
-				return errors.New("中文标签词典下载被重定向到非官方 HTTPS 地址")
-			}
-			return nil
-		},
-	}
-	response, err := client.Do(request)
+	response, err := d.client.Do(request)
 	if err != nil {
 		return communityReadError(err)
 	}
@@ -508,7 +482,7 @@ func (d *desktopDictionary) download(ctx context.Context, destination string) er
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("中文标签词典下载返回 HTTP %d", response.StatusCode)
 	}
-	if response.ContentLength >= 0 && response.ContentLength != d.expectedBytes {
+	if response.ContentLength >= 0 && response.ContentLength != release.Bytes {
 		return errors.New("中文标签词典下载大小与发行信息不一致")
 	}
 	if encoding := strings.TrimSpace(response.Header.Get("Content-Encoding")); encoding != "" &&
@@ -520,38 +494,38 @@ func (d *desktopDictionary) download(ctx context.Context, destination string) er
 	if err != nil {
 		return err
 	}
-	var total int64
-	buffer := make([]byte, 64*1024)
-	for {
-		read, readErr := response.Body.Read(buffer)
-		if read > 0 {
-			total += int64(read)
-			if total > d.expectedBytes {
-				file.Close()
-				return errors.New("中文标签词典下载超过发行大小")
-			}
-			if _, err := file.Write(buffer[:read]); err != nil {
-				file.Close()
-				return err
-			}
-		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			file.Close()
-			return readErr
-		}
-	}
-	if total != d.expectedBytes {
-		file.Close()
-		return errors.New("中文标签词典下载不完整")
-	}
-	if err := file.Sync(); err != nil {
-		file.Close()
+	defer file.Close()
+	total, err := io.Copy(file, io.LimitReader(response.Body, release.Bytes+1))
+	if err != nil {
 		return err
 	}
-	return file.Close()
+	if total != release.Bytes {
+		return errors.New("中文标签词典下载不完整")
+	}
+	return file.Sync()
+}
+
+func newDesktopDictionaryClient() *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 desktopUpstreamProxy,
+			DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   15 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+			DisableCompression:    true,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          2,
+			MaxIdleConnsPerHost:   2,
+			IdleConnTimeout:       30 * time.Second,
+		},
+		Timeout: desktopDictionaryDownloadTimeout,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) > desktopDictionaryMaxRedirects || !desktopDictionaryAllowedAssetURL(next.URL) {
+				return errors.New("中文标签词典下载重定向无效")
+			}
+			return nil
+		},
+	}
 }
 
 func desktopDictionaryAllowedAssetURL(target *url.URL) bool {
@@ -563,19 +537,6 @@ func desktopDictionaryAllowedAssetURL(target *url.URL) bool {
 	}
 	host := strings.ToLower(strings.TrimSuffix(target.Hostname(), "."))
 	return desktopDictionaryAssetHosts[host]
-}
-
-func desktopDictionaryFileSHA256(filename string) (string, error) {
-	file, err := os.Open(filename)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	digest := sha256.New()
-	if _, err := io.Copy(digest, file); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
 func desktopDictionaryTable(filename string) (string, error) {
