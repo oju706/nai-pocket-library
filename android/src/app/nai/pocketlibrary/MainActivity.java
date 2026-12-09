@@ -183,7 +183,8 @@ public final class MainActivity extends Activity {
             }
             if (FanworkAtlas.MANIFEST_ROUTE.equals(path)) return response("application/json", fanworkAtlas.manifest(), false);
             if (FanworkAtlas.PACK_ROUTE.equals(path)) {
-                return response("application/gzip", fanworkAtlas.pack(url.getQueryParameter("file")), false);
+                return response("application/gzip", fanworkAtlas.pack(url.getQueryParameter("file"),
+                        url.getQueryParameter("bytes"), url.getQueryParameter("sha256")), false);
             }
             if (path != null && path.startsWith(FanworkAtlas.IMPORT_ROUTE)) {
                 InputStream stream = fanworkAtlas.openLocal(path);

@@ -8,6 +8,11 @@
 
 「在 App 内打开官网」会在独立的网页页签保留站点自己的搜索、登录和浏览方式。Gelbooru 的图库接口需要用户 ID 和 API Key，直接打开官网可使用站点自己的访问方式。来源选择参考 [NAI Launcher v4.3.1](https://github.com/Aaalice233/Aaalice_NAI_Launcher/releases/tag/v4.3.1)。
 
+## 1.3.34 · Android 和 Windows
+
+- 修复同人图鉴云同步，支持 Atlas 分片清单以及旧版整包下载和导入。新版图鉴 v5.35.0 包含 190,095 个角色与 78,975 套服装。 [Atlas 仓库](https://github.com/oju706/fanwork-atlas)
+- App 按顺序下载并校验分片，全部通过后切换到新版。下载期间可以继续查阅已安装的图鉴。
+
 ## 1.3.33 · Android 和 Windows
 
 - 从「同人角色 → 同人图鉴」按作品、性别、发色和瞳色找角色。可以随机选人、换装，并把角色提示词带入画风串工作台。
@@ -166,7 +171,7 @@
 
 ## 构建与发布
 
-当前安卓版本为 1.3.33（versionCode 34），包名为 `app.nai.pocketlibrary`。构建使用 Windows 上的 PowerShell、JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。Windows 便携版的构建入口是 `desktop/build.ps1`。
+当前安卓版本为 1.3.34（versionCode 35），包名为 `app.nai.pocketlibrary`。构建使用 Windows 上的 PowerShell、JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。Windows 便携版的构建入口是 `desktop/build.ps1`。
 
 脚本使用下面的便携工具目录。可用 `-ToolCache` 指定目录位置。
 

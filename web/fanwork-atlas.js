@@ -4,6 +4,7 @@
   const P = window.PocketApp = window.PocketApp || {};
   const PAGE = 40;
   const MAX_PACK = 40 * 1024 * 1024;
+  const SHARD_PATH = /^(?:v[0-9]+(?:\.[0-9]+){1,2}\/)?shards\/(?:meta|chars_[0-9]+|outfits_[0-9]+)\.json\.gz$/;
   const ROLE_KEY = 'fanworkAtlas.rolePrompt.v1';
   const CATEGORIES = [['', '全部大类'], ['game', '游戏'], ['acg', '动漫'], ['other', '其他']];
   const REGIONS = [['', '全部地区'], ['jp', '日本'], ['cn', '中国'], ['west', '欧美'], ['kr', '韩国'], ['other', '其他']];
@@ -131,23 +132,75 @@
     }
   }
 
+  function normalizeShard(raw, id) {
+    if (!raw || typeof raw.file !== 'string' || !SHARD_PATH.test(raw.file)
+        || !raw.file.endsWith('/' + id + '.json.gz')
+        || !Number.isSafeInteger(raw.bytes) || raw.bytes < 1 || raw.bytes > MAX_PACK
+        || typeof raw.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(raw.sha256)) {
+      throw new Error('图鉴清单包含无效分片');
+    }
+    return { file: raw.file, bytes: raw.bytes, sha256: raw.sha256.toLowerCase() };
+  }
+
+  function normalizeShardList(list, prefix, expectedCount) {
+    if (!Array.isArray(list)) throw new Error('图鉴清单缺少分片目录');
+    const idPattern = new RegExp('^' + prefix + '_[0-9]+$');
+    const ids = new Set();
+    const shards = list.map((raw) => {
+      if (!raw || typeof raw.id !== 'string' || !idPattern.test(raw.id) || ids.has(raw.id)
+          || !Number.isSafeInteger(raw.start) || raw.start < 0
+          || !Number.isSafeInteger(raw.count) || raw.count < 1) {
+        throw new Error('图鉴清单的分片范围无效');
+      }
+      ids.add(raw.id);
+      return { ...normalizeShard(raw, raw.id), id: raw.id, start: raw.start, count: raw.count };
+    }).sort((a, b) => a.start - b.start);
+    let next = 0;
+    for (const shard of shards) {
+      if (shard.start !== next || shard.count > expectedCount - next) {
+        throw new Error('图鉴分片重叠或缺失');
+      }
+      next += shard.count;
+    }
+    if (next !== expectedCount) throw new Error('图鉴分片条目总数与清单不符');
+    return shards;
+  }
+
   function normalizeManifest(raw) {
     if (!raw || typeof raw !== 'object' || raw.version == null || !String(raw.version).trim()) {
       throw new Error('图鉴清单缺少版本号');
     }
-    if (typeof raw.packFile !== 'string' || !raw.packFile.trim()) throw new Error('图鉴清单缺少压缩包文件名');
-    if (raw.count == null || raw.count === '' || !Number.isInteger(Number(raw.count)) || Number(raw.count) < 0) {
+    const count = Number(raw.count);
+    if (raw.count == null || raw.count === '' || !Number.isSafeInteger(count) || count < 0 || count > 2000000) {
       throw new Error('图鉴清单角色数无效');
     }
+    const version = String(raw.version);
+    if (raw.format === 'sharded-v1') {
+      const outfitsCount = raw.outfitsCount;
+      if (!Number.isSafeInteger(outfitsCount) || outfitsCount < 0 || outfitsCount > 2000000) {
+        throw new Error('图鉴清单服装数无效');
+      }
+      return {
+        format: raw.format,
+        version,
+        updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+        count,
+        outfitsCount,
+        meta: normalizeShard(raw.meta, 'meta'),
+        charShards: normalizeShardList(raw.charShards, 'chars', count),
+        outfitShards: normalizeShardList(raw.outfitShards, 'outfits', outfitsCount),
+      };
+    }
+    if (typeof raw.packFile !== 'string' || !raw.packFile.trim()) throw new Error('图鉴清单缺少压缩包文件名');
     if (!Number.isSafeInteger(raw.packSizeBytes) || raw.packSizeBytes <= 0) {
       throw new Error('图鉴清单压缩包大小无效');
     }
     const packSizeBytes = Number(raw.packSizeBytes);
     if (packSizeBytes > MAX_PACK) throw new Error('图鉴压缩包超过 40 MiB 限制');
     return {
-      version: String(raw.version),
+      version,
       packFile: raw.packFile,
-      count: Number(raw.count),
+      count,
       packSizeBytes,
       outfitsCount: asCount(raw.outfitsCount, 0),
     };
@@ -188,12 +241,54 @@
   }
 
   async function installPack(source, manifest) {
-    note(session, '正在安装图鉴…');
-    let lastPaint = 0;
     const stream = source.body || (source instanceof Blob ? source.stream() : null);
     const data = stream ? { stream, manifest } : { buffer: await source.arrayBuffer(), manifest };
+    await installAtlas(data);
+  }
+
+  async function installShardedAtlas(manifest) {
+    const sources = [manifest.meta, ...manifest.charShards, ...manifest.outfitShards];
+    const { port1, port2 } = new MessageChannel();
+    // Keep the request in the page so Android WebView routes it to the native downloader.
+    port1.onmessage = async ({ data: index }) => {
+      const shard = sources[index];
+      if (!shard) {
+        port1.postMessage({ error: '图鉴分片编号无效' });
+        return;
+      }
+      const query = new URLSearchParams({
+        file: shard.file, bytes: String(shard.bytes), sha256: shard.sha256,
+      });
+      try {
+        await timedGet('/api/fanwork-atlas/pack?' + query, 270000, async (response) => {
+          if (response.body) {
+            port1.postMessage({ stream: response.body }, [response.body]);
+          } else {
+            const buffer = await response.arrayBuffer();
+            port1.postMessage({ buffer }, [buffer]);
+          }
+        });
+      } catch (error) {
+        port1.postMessage({ error: error.message || '无法下载图鉴分片' });
+      }
+    };
+    try {
+      await installAtlas({ manifest, shardPort: port2 });
+    } finally {
+      port1.close();
+    }
+  }
+
+  async function installAtlas(data) {
+    note(session, '正在安装图鉴…');
+    let lastPaint = 0;
     const result = await call('install', data, (progress) => {
       const now = Date.now();
+      if (progress && progress.fileIndex) {
+        note(session, '正在下载图鉴分片 ' + progress.fileIndex + ' / ' + progress.fileCount + '…');
+        lastPaint = now;
+        return;
+      }
       if (now - lastPaint < 100) return;
       lastPaint = now;
       const total = asCount(progress && progress.total);
@@ -254,6 +349,10 @@
         return;
       }
       await runInstall('同步', async () => {
+        if (manifest.format === 'sharded-v1') {
+          await installShardedAtlas(manifest);
+          return;
+        }
         note(session, '正在下载图鉴压缩包…');
         await timedGet(
           '/api/fanwork-atlas/pack?file=' + encodeURIComponent(manifest.packFile),

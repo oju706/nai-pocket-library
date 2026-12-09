@@ -25,6 +25,13 @@
     var dbPromise = null;
     var baseCache = null;
     var queue = Promise.resolve();
+    var installInProgress = false;
+
+    function enqueue(task) {
+      var result = queue.then(task);
+      queue = result.catch(function () {});
+      return result;
+    }
 
     function requestResult(request) {
       return new Promise(function (resolve, reject) {
@@ -267,6 +274,35 @@
         var mark = await cursor.next();
         if (mark === ']') return count;
         if (mark !== ',') throw new Error('JSON 数组分隔符无效');
+      }
+    }
+
+    async function readAtlasObject(stream, visit) {
+      var cursor = cursorSource(stream);
+      var seen = Object.create(null);
+      try {
+        await cursor.expect('{');
+        await cursor.skip();
+        if (await cursor.more() && cursor.text[cursor.pos] === '}') {
+          cursor.pos++;
+        } else {
+          while (true) {
+            var key = JSON.parse(await cursor.readRaw(4096));
+            if (typeof key !== 'string' || seen[key]) throw new Error('图鉴顶层字段无效或重复');
+            seen[key] = true;
+            await cursor.expect(':');
+            await visit(key, cursor);
+            await cursor.skip();
+            var mark = await cursor.next();
+            if (mark === '}') break;
+            if (mark !== ',') throw new Error('JSON 顶层对象分隔符无效');
+          }
+        }
+        await cursor.finish();
+        return seen;
+      } catch (error) {
+        try { await cursor.cancel(); } catch (cancelError) { /* Reader already failed. */ }
+        throw error;
       }
     }
 
@@ -881,11 +917,44 @@
       return new Blob([buffer]).stream();
     }
 
+    async function readCloudShard(port, index, shard, consume) {
+      try {
+        var source = await new Promise(function (resolve, reject) {
+          port.onmessage = function (event) { resolve(event.data); };
+          port.onmessageerror = function () { reject(new Error('无法接收分片流')); };
+          port.postMessage(index);
+        });
+        if (source.error) throw new Error(source.error);
+        // The native download route verifies SHA-256 before returning a stream.
+        return await consume(compressedSource(source, { packSizeBytes: shard.bytes }));
+      } catch (error) {
+        throw new Error('图鉴分片 ' + shard.file + ' 读取失败：' + error.message);
+      } finally {
+        port.onmessage = null;
+        port.onmessageerror = null;
+      }
+    }
+
+    async function readShardRows(stream, shard, field, visit) {
+      var header = Object.create(null);
+      var count = 0;
+      var seen = await readAtlasObject(stream, async function (key, cursor) {
+        if (key === field) {
+          count = await readArray(cursor, shard.count, visit);
+        } else {
+          header[key] = JSON.parse(await cursor.readRaw(MAX_VALUE_CHARS));
+        }
+      });
+      if (!seen[field] || count !== shard.count || (seen.id && header.id !== shard.id)
+          || (seen.start && header.start !== shard.start) || (seen.count && header.count !== shard.count)) {
+        throw new Error('分片内容与清单不符');
+      }
+      return count;
+    }
+
     async function install(payload, report) {
       var manifest = payload.manifest;
       var installId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
-      var old = await getActive();
-      baseCache = null;
       var counters = {
         installId: installId,
         characterId: 0,
@@ -899,8 +968,7 @@
         outfitCategories: new Set()
       };
       var header = Object.create(null);
-      var extras = Object.create(null);
-      var seen = Object.create(null);
+      var seen;
       var charBatch = [];
       var outfitBatch = [];
       var charCount = 0;
@@ -910,7 +978,6 @@
         : 0;
       var lastReport = -1;
       var switched = false;
-      var cursor = cursorSource(compressedSource(payload, manifest));
 
       function progress() {
         if (typeof report !== 'function') return;
@@ -936,56 +1003,84 @@
         progress();
       }
 
+      async function addCharacter(row) {
+        var parsed = characterFromRow(row, counters.characterId++);
+        counters.genders.add(parsed.summary.gender);
+        parsed.summary.hair.forEach(function (color) { counters.hair.add(color); });
+        parsed.summary.eyes.forEach(function (color) { counters.eyes.add(color); });
+        increment(counters.workCounts, parsed.summary.workName);
+        charBatch.push(parsed);
+        if (charBatch.length >= CHARACTER_BATCH) await flushCharacters();
+      }
+
+      async function addOutfit(row) {
+        var parsed = outfitFromRow(row, counters.outfitId++);
+        counters.outfitCategories.add(parsed.category);
+        increment(counters.workCounts, parsed.workName);
+        outfitBatch.push(parsed);
+        if (outfitBatch.length >= OUTFIT_BATCH) await flushOutfits();
+      }
+
+      async function readHeader(key, cursor) {
+        var value = JSON.parse(await cursor.readRaw(MAX_VALUE_CHARS));
+        header[key] = value;
+        if (key === 'count' && validCount(value) && !totalHint) totalHint = value;
+        if (key === 'outfitsCount' && validCount(value)) {
+          totalHint = (validCount(header.count) ? header.count : charCount) + value;
+        }
+      }
+
+      async function installShards() {
+        var fileIndex = 0;
+        var fileCount = 1 + manifest.charShards.length + manifest.outfitShards.length;
+        var port = payload.shardPort;
+        async function read(shard, consume) {
+          var index = fileIndex++;
+          if (typeof report === 'function') report({ fileIndex: fileIndex, fileCount: fileCount });
+          return readCloudShard(port, index, shard, consume);
+        }
+
+        seen = await read(manifest.meta, function (stream) { return readAtlasObject(stream, readHeader); });
+        if (!sameManifestValue(header, 'count', manifest.count)
+            || !sameManifestValue(header, 'outfitsCount', manifest.outfitsCount)) {
+          throw new Error('图鉴元数据与下载清单的条目数不一致');
+        }
+        header.version = manifest.version;
+        header.updatedAt = manifest.updatedAt || header.updatedAt;
+        header.count = manifest.count;
+        header.outfitsCount = manifest.outfitsCount;
+        for (var characterShard of manifest.charShards) {
+          charCount += await read(characterShard, function (stream) {
+            return readShardRows(stream, characterShard, 'records', addCharacter);
+          });
+        }
+        for (var outfitShard of manifest.outfitShards) {
+          outfitCount += await read(outfitShard, function (stream) {
+            return readShardRows(stream, outfitShard, 'outfits', addOutfit);
+          });
+        }
+        seen.records = true;
+        seen.outfits = true;
+      }
+
       try {
-        await cursor.expect('{');
-        await cursor.skip();
-        if (await cursor.more() && cursor.text[cursor.pos] !== '}') {
-          while (true) {
-            var key = JSON.parse(await cursor.readRaw(4096));
-            if (typeof key !== 'string' || seen[key]) throw new Error('图鉴顶层字段无效或重复');
-            await cursor.expect(':');
-            seen[key] = true;
-            if (key === 'records') {
-              charCount = await readArray(cursor, 2000000, async function (row) {
-                var id = counters.characterId++;
-                var parsed = characterFromRow(row, id);
-                counters.genders.add(parsed.summary.gender);
-                parsed.summary.hair.forEach(function (color) { counters.hair.add(color); });
-                parsed.summary.eyes.forEach(function (color) { counters.eyes.add(color); });
-                increment(counters.workCounts, parsed.summary.workName);
-                charBatch.push(parsed);
-                if (charBatch.length >= CHARACTER_BATCH) await flushCharacters();
-              });
-            } else if (key === 'outfits') {
-              outfitCount = await readArray(cursor, 2000000, async function (row) {
-                var id = counters.outfitId++;
-                var parsed = outfitFromRow(row, id);
-                counters.outfitCategories.add(parsed.category);
-                increment(counters.workCounts, parsed.workName);
-                outfitBatch.push(parsed);
-                if (outfitBatch.length >= OUTFIT_BATCH) await flushOutfits();
-              });
-            } else {
-              var value = JSON.parse(await cursor.readRaw(MAX_VALUE_CHARS));
-              header[key] = value;
-              if (key === 'workAliases' && value && typeof value === 'object') {
-                extras.workAliases = value;
-              }
-              if (key === 'count' && validCount(value) && !totalHint) {
-                totalHint = value;
-              } else if (key === 'outfitsCount' && validCount(value)) {
-                totalHint = (validCount(header.count) ? header.count : charCount) + value;
-              }
-            }
-            await cursor.skip();
-            var mark = await cursor.next();
-            if (mark === '}') break;
-            if (mark !== ',') throw new Error('JSON 顶层对象分隔符无效');
+        if (manifest && manifest.format === 'sharded-v1') {
+          try {
+            await installShards();
+          } finally {
+            payload.shardPort.close();
           }
         } else {
-          await cursor.expect('}');
+          seen = await readAtlasObject(compressedSource(payload, manifest), async function (key, cursor) {
+            if (key === 'records') {
+              charCount = await readArray(cursor, 2000000, addCharacter);
+            } else if (key === 'outfits') {
+              outfitCount = await readArray(cursor, 2000000, addOutfit);
+            } else {
+              await readHeader(key, cursor);
+            }
+          });
         }
-        await cursor.finish();
         await flushCharacters();
         await flushOutfits();
 
@@ -1018,7 +1113,8 @@
           var tuple = header.workMeta[tag];
           return Array.isArray(tuple) && Number.isFinite(Number(tuple[2])) ? Number(tuple[2]) : null;
         }).filter(function (year) { return year != null; });
-        var workAliases = Object.assign(Object.create(null), extras.workAliases || {});
+        var workAliases = Object.assign(Object.create(null),
+          header.workAliases && typeof header.workAliases === 'object' ? header.workAliases : {});
         Object.keys(header.workTaxonomy).forEach(function (tag) {
           var taxonomyValue = header.workTaxonomy[tag];
           if (taxonomyValue && !Array.isArray(taxonomyValue) && taxonomyValue.aliases) {
@@ -1055,21 +1151,23 @@
             outfitCategories: uniqueSorted(counters.outfitCategories)
           }
         };
-        var db = await openDb();
-        var metaTx = db.transaction('meta', 'readwrite');
-        metaTx.objectStore('meta').put({ k: metaKey(installId), data: storedData });
-        metaTx.objectStore('meta').put(active);
-        await transactionDone(metaTx);
-        switched = true;
-        baseCache = null;
-        if (old && old.installId !== installId) {
-          try { await cleanupInstall(old.installId); } catch (error) { /* 旧版仍可由 active 指针保护 */ }
-        }
+        await enqueue(async function () {
+          var old = await getActive();
+          var db = await openDb();
+          var metaTx = db.transaction('meta', 'readwrite');
+          metaTx.objectStore('meta').put({ k: metaKey(installId), data: storedData });
+          metaTx.objectStore('meta').put(active);
+          await transactionDone(metaTx);
+          switched = true;
+          baseCache = null;
+          if (old && old.installId !== installId) {
+            try { await cleanupInstall(old.installId); } catch (error) { /* The new atlas is active. */ }
+          }
+        });
         try { report && report({ processed: charCount + outfitCount, total: charCount + outfitCount }); }
         catch (reportError) { /* 进度回调不影响已激活安装 */ }
         return statusRecord(active);
       } catch (error) {
-        try { await cursor.cancel(); } catch (cancelError) { /* reader already failed */ }
         if (!switched) {
           try { await cleanupInstall(installId); } catch (cleanupError) { /* 保留旧版 active */ }
         }
@@ -1092,7 +1190,7 @@
 
     self.onmessage = function (event) {
       var message = event.data || {};
-      queue = queue.then(async function () {
+      async function respond() {
         try {
           var value = await dispatch(message.action, message.payload, function (progressValue) {
             self.postMessage({ id: message.id, progress: progressValue });
@@ -1104,7 +1202,16 @@
             error: String(error && error.message || error || '图鉴操作失败')
           });
         }
-      });
+      }
+      if (message.action !== 'install') {
+        enqueue(respond);
+      } else if (installInProgress) {
+        self.postMessage({ id: message.id, error: '已有一个图鉴正在安装' });
+      } else {
+        installInProgress = true;
+        // Staging can run alongside queries against the current install.
+        respond().finally(function () { installInProgress = false; });
+      }
     };
   }
 
@@ -1186,6 +1293,7 @@
       var transfer = [];
       if (payload.buffer instanceof ArrayBuffer) transfer.push(payload.buffer);
       if (payload.stream) transfer.push(payload.stream);
+      if (payload.shardPort) transfer.push(payload.shardPort);
       try {
         activeWorker.postMessage({ id: id, action: action, payload: payload }, transfer);
       } catch (error) {

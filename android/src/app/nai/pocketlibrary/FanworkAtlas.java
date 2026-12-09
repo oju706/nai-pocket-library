@@ -20,6 +20,9 @@ import java.io.PushbackInputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -35,6 +38,9 @@ final class FanworkAtlas {
     private static final int PACK_LIMIT = 40 * 1024 * 1024;
     private static final int PACK_TIMEOUT_MS = 120_000;
     private static final Pattern PACK_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,99}\\.json\\.gz");
+    private static final Pattern SHARD_NAME = Pattern.compile(
+            "(?:v[0-9]+(?:\\.[0-9]+){1,2}/)?shards/(?:meta|chars_[0-9]+|outfits_[0-9]+)\\.json\\.gz");
+    private static final Pattern SHA256 = Pattern.compile("[a-f0-9]{64}");
 
     private final ContentResolver resolver;
     private final File cache;
@@ -51,6 +57,10 @@ final class FanworkAtlas {
         return name != null && PACK_NAME.matcher(name).matches() && !name.contains("..");
     }
 
+    private static boolean validShardName(String name) {
+        return name != null && SHARD_NAME.matcher(name).matches();
+    }
+
     InputStream manifest() throws IOException {
         for (String address : new String[] { RAW + "manifest.json?t=" + System.currentTimeMillis(), CDN + "manifest.json" }) {
             try {
@@ -60,7 +70,16 @@ final class FanworkAtlas {
                     copyBounded(input, output, MANIFEST_LIMIT, 8000);
                     byte[] contents = output.toByteArray();
                     JSONObject manifest = new JSONObject(new String(contents, StandardCharsets.UTF_8));
-                    if (manifest.optString("version").trim().isEmpty() || !validPackName(manifest.optString("packFile"))) {
+                    if (manifest.optString("version").trim().isEmpty()) {
+                        throw new IOException("无效的图鉴清单。");
+                    }
+                    if ("sharded-v1".equals(manifest.optString("format"))) {
+                        JSONObject meta = manifest.optJSONObject("meta");
+                        String name = meta == null ? "" : meta.optString("file");
+                        if (!validShardName(name) || !name.endsWith("/meta.json.gz")) {
+                            throw new IOException("无效的图鉴分片清单。");
+                        }
+                    } else if (!validPackName(manifest.optString("packFile"))) {
                         throw new IOException("无效的图鉴清单。");
                     }
                     return new ByteArrayInputStream(contents);
@@ -74,17 +93,43 @@ final class FanworkAtlas {
         throw new IOException("暂时无法读取同人图鉴清单，请检查网络后重试。");
     }
 
-    InputStream pack(String name) throws IOException {
-        if (!validPackName(name)) throw new IOException("图鉴文件名无效。");
-        for (String base : new String[] { CDN, RAW }) {
+    InputStream pack(String name, String size, String sha256) throws IOException {
+        boolean shard = validShardName(name);
+        int limit = PACK_LIMIT;
+        byte[] expectedHash = null;
+        if (shard) {
+            try {
+                limit = Integer.parseInt(size);
+            } catch (NumberFormatException failure) {
+                throw new IOException("图鉴分片大小无效。", failure);
+            }
+            if (limit < 1 || limit > PACK_LIMIT || sha256 == null || !SHA256.matcher(sha256).matches()) {
+                throw new IOException("图鉴分片校验信息无效。");
+            }
+            expectedHash = new byte[32];
+            for (int index = 0; index < expectedHash.length; index++) {
+                expectedHash[index] = (byte) Integer.parseInt(sha256.substring(index * 2, index * 2 + 2), 16);
+            }
+        } else if (!validPackName(name)) {
+            throw new IOException("图鉴文件名无效。");
+        }
+        String suffix = shard ? "?sha256=" + sha256 : "";
+        String[] sources = shard ? new String[] { RAW, CDN } : new String[] { CDN, RAW };
+        for (String base : sources) {
             File file = File.createTempFile("fanwork-atlas-", ".gz", cache);
             try {
-                HttpURLConnection connection = connect(base + name, PACK_LIMIT, PACK_TIMEOUT_MS);
+                MessageDigest digest = shard ? newSha256() : null;
+                // The repository can replace a shard without changing its filename.
+                HttpURLConnection connection = connect(base + name + suffix, limit, PACK_TIMEOUT_MS);
                 try (InputStream input = expectGzip(connection.getInputStream());
                      OutputStream output = new FileOutputStream(file)) {
-                    long received = copyBounded(input, output, PACK_LIMIT, PACK_TIMEOUT_MS);
+                    OutputStream target = digest == null ? output : new DigestOutputStream(output, digest);
+                    long received = copyBounded(input, target, limit, PACK_TIMEOUT_MS);
                     long expected = connection.getContentLengthLong();
                     if (expected >= 0 && expected != received) throw new IOException("图鉴下载内容不完整。");
+                    if (shard && (received != limit || !MessageDigest.isEqual(expectedHash, digest.digest()))) {
+                        throw new IOException("图鉴分片与发布清单不符。");
+                    }
                 } finally {
                     connection.disconnect();
                 }
@@ -102,6 +147,14 @@ final class FanworkAtlas {
             }
         }
         throw new IOException("暂时无法下载同人图鉴，请检查网络后重试。");
+    }
+
+    private static MessageDigest newSha256() throws IOException {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IOException("设备无法校验图鉴分片。", failure);
+        }
     }
 
     synchronized JSONObject selectLocal(Uri uri) throws JSONException {

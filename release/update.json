@@ -1,8 +1,8 @@
 {
-  "versionCode": 34,
-  "versionName": "1.3.33",
+  "versionCode": 35,
+  "versionName": "1.3.34",
   "file": "NAI-Pocket-Library.apk",
   "bytes": 2135865,
-  "sha256": "03d914dcc73a844593560dd719660a873c4f07fc0e9c359c9546256d8866aa81",
-  "notes": "新增同人图鉴，打开时自动同步 v3.6.0。已安装的 D 站中文词典会自动跟随原库更新。"
+  "sha256": "a1a25e474bb080a55ef73d5ad75dbcb208265e06bae4717b7c0013dcc11390db",
+  "notes": "修复同人图鉴分片云同步。支持最新版 Atlas，保留旧整包下载及导入。"
 }

@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -22,7 +24,16 @@ const (
 	fanworkPackLimit     = 40 << 20
 )
 
-var fanworkPackName = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\\.json\\.gz$")
+var (
+	fanworkPackName  = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\\.json\\.gz$")
+	fanworkShardName = regexp.MustCompile("^(v[0-9]+(\\.[0-9]+){1,2}/)?shards/(meta|chars_[0-9]+|outfits_[0-9]+)\\.json\\.gz$")
+	fanworkDigest    = regexp.MustCompile("^[a-f0-9]{64}$")
+)
+
+type fanworkShardCheck struct {
+	bytes int64
+	hash  string
+}
 
 func validFanworkFilename(name string) bool {
 	return fanworkPackName.MatchString(name) && !strings.Contains(name, "..")
@@ -30,15 +41,27 @@ func validFanworkFilename(name string) bool {
 
 func (app *application) serveFanworkAtlas(writer http.ResponseWriter, request *http.Request) {
 	manifest := request.URL.Path == fanworkManifestRoute
-	filename := request.URL.Query().Get("file")
+	query := request.URL.Query()
+	filename := query.Get("file")
 	sources := [2]string{fanworkMirror, fanworkRaw}
+	var shard *fanworkShardCheck
 	if manifest {
 		filename = "manifest.json"
+		sources = [2]string{fanworkRaw, fanworkMirror}
+	} else if fanworkShardName.MatchString(filename) {
+		size, err := strconv.ParseInt(query.Get("bytes"), 10, 64)
+		digest := query.Get("sha256")
+		if err != nil || size < 1 || size > fanworkPackLimit || !fanworkDigest.MatchString(digest) {
+			writeAPIFailure(writer, request, http.StatusBadRequest, "图鉴分片校验信息无效。")
+			return
+		}
+		shard = &fanworkShardCheck{bytes: size, hash: digest}
 		sources = [2]string{fanworkRaw, fanworkMirror}
 	} else if !validFanworkFilename(filename) {
 		writeAPIFailure(writer, request, http.StatusBadRequest, "图鉴文件名无效。")
 		return
-	} else {
+	}
+	if !manifest {
 		// Large versions may need both mirrors on a slow connection.
 		_ = http.NewResponseController(writer).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 	}
@@ -50,8 +73,11 @@ func (app *application) serveFanworkAtlas(writer http.ResponseWriter, request *h
 		address := source + filename
 		if manifest && source == fanworkRaw {
 			address += "?t=" + strconv.FormatInt(time.Now().UnixMilli(), 10)
+		} else if shard != nil {
+			// The repository reuses shard filenames between versions.
+			address += "?sha256=" + shard.hash
 		}
-		if err := serveFanworkFile(writer, request, &client, address, manifest); err == nil {
+		if err := serveFanworkFile(writer, request, &client, address, manifest, shard); err == nil {
 			return
 		}
 		if request.Context().Err() != nil {
@@ -61,12 +87,14 @@ func (app *application) serveFanworkAtlas(writer http.ResponseWriter, request *h
 	writeAPIFailure(writer, request, http.StatusBadGateway, "暂时无法读取同人图鉴，请检查网络后重试。")
 }
 
-func serveFanworkFile(writer http.ResponseWriter, downstream *http.Request, client *http.Client, address string, manifest bool) error {
+func serveFanworkFile(writer http.ResponseWriter, downstream *http.Request, client *http.Client, address string, manifest bool, shard *fanworkShardCheck) error {
 	timeout := 2 * time.Minute
 	limit := int64(fanworkPackLimit)
 	if manifest {
 		timeout = 8 * time.Second
 		limit = 64 << 10
+	} else if shard != nil {
+		limit = shard.bytes
 	}
 	ctx, cancel := context.WithTimeout(downstream.Context(), timeout)
 	defer cancel()
@@ -83,6 +111,7 @@ func serveFanworkFile(writer http.ResponseWriter, downstream *http.Request, clie
 	defer response.Body.Close()
 	encoding := response.Header.Get("Content-Encoding")
 	if response.StatusCode != http.StatusOK || response.ContentLength > limit ||
+		(shard != nil && response.ContentLength >= 0 && response.ContentLength != shard.bytes) ||
 		(encoding != "" && !strings.EqualFold(encoding, "identity")) {
 		return errors.New("unexpected fanwork upstream response")
 	}
@@ -94,8 +123,17 @@ func serveFanworkFile(writer http.ResponseWriter, downstream *http.Request, clie
 		var index struct {
 			Version  string
 			PackFile string
+			Format   string
+			Meta     struct{ File string }
 		}
-		if json.Unmarshal(data, &index) != nil || strings.TrimSpace(index.Version) == "" || !validFanworkFilename(index.PackFile) {
+		if json.Unmarshal(data, &index) != nil || strings.TrimSpace(index.Version) == "" {
+			return errors.New("invalid fanwork manifest")
+		}
+		if index.Format == "sharded-v1" {
+			if !fanworkShardName.MatchString(index.Meta.File) || !strings.HasSuffix(index.Meta.File, "/meta.json.gz") {
+				return errors.New("invalid fanwork shard manifest")
+			}
+		} else if !validFanworkFilename(index.PackFile) {
 			return errors.New("invalid fanwork manifest")
 		}
 		writer.Header().Set("Cache-Control", "no-store")
@@ -118,12 +156,20 @@ func serveFanworkFile(writer http.ResponseWriter, downstream *http.Request, clie
 		temporary.Close()
 		os.Remove(temporary.Name())
 	}()
-	received, err := io.Copy(temporary, io.LimitReader(reader, limit+1))
+	hash := sha256.New()
+	var output io.Writer = temporary
+	if shard != nil {
+		output = io.MultiWriter(temporary, hash)
+	}
+	received, err := io.Copy(output, io.LimitReader(reader, limit+1))
 	if err != nil {
 		return err
 	}
 	if received > limit || (response.ContentLength >= 0 && received != response.ContentLength) {
 		return errors.New("invalid fanwork transfer length")
+	}
+	if shard != nil && (received != shard.bytes || hex.EncodeToString(hash.Sum(nil)) != shard.hash) {
+		return errors.New("fanwork shard does not match the manifest")
 	}
 	if _, err := temporary.Seek(0, io.SeekStart); err != nil {
 		return err

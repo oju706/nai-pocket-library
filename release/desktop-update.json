@@ -1,8 +1,8 @@
 {
   "app": "nai-pocket-library.desktop",
-  "version": "1.3.33",
+  "version": "1.3.34",
   "file": "NAI-Pocket-Library-Windows-x64.zip",
-  "bytes": 5448204,
-  "sha256": "8317ab3b0b1d18b274cce63bd77ecf1b096e1c899bff65ea98f548711816ad45",
-  "notes": "新增同人图鉴，打开时自动同步 v3.6.0。已安装的 D 站中文词典会自动跟随原库更新。"
+  "bytes": 5451780,
+  "sha256": "dade58b81a19210b345be4eb9c5772f7164ddb0e8ee112228517aac63f5af830",
+  "notes": "修复同人图鉴分片云同步。支持最新版 Atlas，保留旧整包下载及导入。"
 }
