@@ -47,7 +47,7 @@ $packagedCoreStatePath = Join-Path $web 'core-state.js'
 $packagedCoreState = [IO.File]::ReadAllText($packagedCoreStatePath)
 $indexPath = Join-Path $web 'index.html'
 $packagedIndex = [IO.File]::ReadAllText($indexPath)
-foreach ($script in @('fanwork-atlas-store.js', 'fanwork-atlas.js', 'artist-similarity.js', 'artist-discovery.js')) {
+foreach ($script in @('fanwork-atlas-store.js', 'fanwork-atlas.js', 'artist-similarity.js', 'artist-discovery.js', 'hf-studies.js', 'style-words.js')) {
     $source = Join-Path (Join-Path $project 'web') $script
     $packagedCoreState += [Environment]::NewLine + [IO.File]::ReadAllText($source)
     $scriptTag = '  <script src="./' + $script + '" defer></script>'

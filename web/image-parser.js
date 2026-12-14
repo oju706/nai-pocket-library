@@ -2,6 +2,13 @@
 
 // NovelAI image metadata, prompt parsing, artist matching, and reference-tag UI.
 let webImagePromptSequence = 0;
+// Local originals belong to the open view, never to the serializable prompt or gallery record.
+const localPromptOriginals = new WeakMap();
+let localPromptUrl = null;
+function releaseLocalPromptUrl() {
+  if (localPromptUrl) URL.revokeObjectURL(localPromptUrl);
+  localPromptUrl = null;
+}
 
 async function readImagePrompts(back = null) {
   if (typeof back !== 'function') back = null;
@@ -11,7 +18,7 @@ async function readImagePrompts(back = null) {
     try {
       const file = await chooseWebPromptImage();
       if (!file || sequence !== webImagePromptSequence || revision !== screenRevision) return;
-      const data = await readLocalNovelAiImage(file);
+      const data = await readLocalNovelAiImage(file, { showOriginal: Boolean(desktopApp) });
       if (sequence !== webImagePromptSequence || revision !== screenRevision) return;
       if (desktopApp) data.galleryName = file.name;
       showPromptImport(data, { back });
@@ -954,15 +961,16 @@ function promptThumbnail(source, width, height) {
   return null;
 }
 
-async function inspectPromptImagePixels(file, image) {
+async function inspectPromptImagePixels(file, image, makePreview = true) {
+  const canReadAlpha = image.kind === 'png' ? [3, 4, 6].includes(image.colorType) : image.hasAlpha;
+  if (!makePreview && !canReadAlpha) return {};
   const decoded = await loadPromptImageSource(file);
   let canvas = null;
   let preview = null;
   try {
     const sourceWidth = decoded.source.naturalWidth || decoded.source.width;
     const sourceHeight = decoded.source.naturalHeight || decoded.source.height;
-    preview = promptThumbnail(decoded.source, sourceWidth, sourceHeight);
-    const canReadAlpha = image.kind === 'png' ? [3, 4, 6].includes(image.colorType) : image.hasAlpha;
+    if (makePreview) preview = promptThumbnail(decoded.source, sourceWidth, sourceHeight);
     if (!canReadAlpha) return { preview };
     if (sourceWidth !== image.width || sourceHeight !== image.height) {
       throw new Error('图片尺寸与文件头不一致。');
@@ -1024,16 +1032,16 @@ function promptImageMetadataType(image, hasHiddenFields) {
   return labels.join(' + ') || image.kind.toUpperCase();
 }
 
-async function readSameOriginPromptPhoto(path) {
+async function readSameOriginPromptPhoto(path, options) {
   if (!path.startsWith('/') || new URL(path, location.origin).origin !== location.origin) {
     throw new Error('这个样图地址不受支持。');
   }
   const response = await fetch(path, { mode: 'same-origin', redirect: 'error' });
   if (!response.ok) throw new Error('无法读取这张样图，请检查网络后重试。');
-  return readLocalNovelAiImage(await response.blob());
+  return readLocalNovelAiImage(await response.blob(), options);
 }
 
-async function readLocalNovelAiImage(file) {
+async function readLocalNovelAiImage(file, { showOriginal = false } = {}) {
   utf8TextEncoder ||= new TextEncoder();
   utf8TextDecoder ||= new TextDecoder('utf-8', { fatal: true });
   latin1TextDecoder ||= new TextDecoder('iso-8859-1');
@@ -1058,7 +1066,7 @@ async function readLocalNovelAiImage(file) {
   let preview = null;
   let pixelError = '';
   try {
-    const pixels = await inspectPromptImagePixels(file, image);
+    const pixels = await inspectPromptImagePixels(file, image, !showOriginal);
     hiddenFields = pixels.fields || new Map();
     preview = pixels.preview;
     pixelError = pixels.alphaReadError || '';
@@ -1070,6 +1078,7 @@ async function readLocalNovelAiImage(file) {
     || (image.hasXmp ? '这张图含 XMP，本版尚无法从中提取生成参数。' : '');
   const summary = summarizeNovelAiFields(fields, promptImageMetadataType(image, hiddenFields.size), missingReason);
   if (preview) summary.preview = preview;
+  if (showOriginal) localPromptOriginals.set(summary, file);
   return summary;
 }
 
@@ -1953,9 +1962,16 @@ function showPromptImport(data, {
   const revision = screenRevision;
   const restored = promptState && typeof promptState === 'object' ? promptState : null;
   const restoredScroll = Number.isFinite(promptScroll) ? Math.max(0, promptScroll) : 0;
+  const originalFile = localPromptOriginals.get(data);
   const libraryButton = button('存小预览到图库', 'soft compact', async () => {
     libraryButton.disabled = true;
     try {
+      if (originalFile && !smallPromptPreview(data.preview)) {
+        if (!fallbackPreview.naturalWidth) await fallbackPreview.decode();
+        if (revision !== screenRevision) return;
+        data.preview = promptThumbnail(fallbackPreview, fallbackPreview.naturalWidth, fallbackPreview.naturalHeight);
+        if (!data.preview) throw new Error('未能生成小预览。原图文件不受影响。');
+      }
       const saved = desktopApp
         ? await saveDesktopGalleryPreview(data.galleryName || '原图', data)
         : await native('saveLastOriginal');
@@ -1970,7 +1986,13 @@ function showPromptImport(data, {
     }
   });
   let fallbackPreview = null;
-  if (!pasted && !resourcePhoto?.preview && smallPromptPreview(data.preview)) {
+  if (originalFile) {
+    fallbackPreview = node('img', 'original-preview');
+    fallbackPreview.alt = '本机原图';
+    fallbackPreview.decoding = 'async';
+    localPromptUrl = URL.createObjectURL(originalFile);
+    fallbackPreview.src = localPromptUrl;
+  } else if (!pasted && !resourcePhoto?.preview && smallPromptPreview(data.preview)) {
     fallbackPreview = node('img', 'original-preview');
     fallbackPreview.src = data.preview;
     fallbackPreview.alt = '所选原图预览';
@@ -1991,7 +2013,7 @@ function showPromptImport(data, {
   const info = node('div', 'prompt-import-info');
   layout.append(media, info);
   body.append(layout);
-  if (!pasted && (window.Pocket || desktopApp && smallPromptPreview(data.preview))
+  if (!pasted && (window.Pocket || desktopApp && (originalFile || smallPromptPreview(data.preview)))
     && !galleryItem && !sample && !references.length) info.append(libraryButton);
   if (sample) {
     const source = resourcePhoto;
@@ -2007,12 +2029,42 @@ function showPromptImport(data, {
       ? '生成信息已在本机保存。'
       : '此次结果未能存入图库。可使用「收藏所选」长期保留需要的内容。'));
   }
-  if (fallbackPreview) media.append(fallbackPreview);
+  if (originalFile) {
+    const frame = node('div', 'prompt-original-frame');
+    const caption = node('span', 'muted', '本机原图');
+    const toggle = button('原始尺寸', 'soft compact', () => {
+      const full = frame.classList.toggle('natural');
+      toggle.textContent = full ? '适应窗口' : '原始尺寸';
+      toggle.setAttribute('aria-pressed', String(full));
+    });
+    toggle.setAttribute('aria-pressed', 'false');
+    const controls = node('div', 'prompt-original-actions');
+    controls.append(caption, toggle);
+    const dimensions = () => {
+      caption.textContent = '本机原图 · ' + fallbackPreview.naturalWidth + ' × ' + fallbackPreview.naturalHeight;
+    };
+    if (fallbackPreview.naturalWidth) dimensions();
+    else fallbackPreview.addEventListener('load', dimensions, { once: true });
+    fallbackPreview.addEventListener('error', () => {
+      caption.textContent = '图片显示失败，请重新打开文件。';
+      toggle.hidden = true;
+      libraryButton.disabled = true;
+    }, { once: true });
+    frame.append(fallbackPreview);
+    media.append(frame, controls);
+  } else if (fallbackPreview) media.append(fallbackPreview);
   const hasGeneration = Boolean(data.found || data.actualPrompt || data.actualNegativePrompt
     || data.actualCharacters?.length || data.actualNegativeCharacters?.length);
   const availablePrompt = hasGeneration || references.length;
-  if (!availablePrompt) info.append(node('p', 'detail-note', data.message || '未读到提示词。截图和转存可能清除生成信息。'));
-  info.append(node('p', 'resource-note', references.length
+  if (!availablePrompt) {
+    const name = String(data.galleryName || galleryItem?.name || '');
+    const thumb = name.match(/^(.+\.(?:png|webp|jpe?g))(?:\.(?:large|medium|small))?\.thumb\.jpe?g$/i);
+    const note = thumb
+      ? '这是缓存缩略图，未读到生成信息。请在原图目录选择「' + thumb[1] + '」，或在图库中添加原图所在的文件夹。'
+      : data.message || '未读到提示词。截图和转存可能清除生成信息。';
+    info.append(node('p', 'detail-note', note));
+  }
+  if (availablePrompt) info.append(node('p', 'resource-note', references.length
     ? `${data.metadataType || '图站参考标签'} · 参考标签不是原图的生成提示词，也不会自动覆盖画风串草稿。`
     : `${data.metadataType || '图片元数据'} · ${pasted
       ? '可识别画师与 TAG；复制和收藏使用你粘贴的英文原词。'
@@ -2063,18 +2115,20 @@ function showPromptImport(data, {
     if (tagLookup.open) renderTagLookup();
     body.scrollTop = scroll;
   }
-  Promise.allSettled(koreanPacks.map(([id]) => loadKoreanCatalog(id))).then((results) => {
-    koreanResults = results;
-    koreanLoading = false;
-    refreshArtistMatches();
-  });
-  loadSavedNaxDirectory(revision)?.then(() => {
-    if (state.online) refreshArtistMatches();
-  }).catch(() => { /* The bundled and imported catalogs remain available. */ });
-  loadImportedArtistCatalogs().then((results) => {
-    importedResults = results;
-    if (results.length) refreshArtistMatches();
-  });
+  if (hasGeneration) {
+    Promise.allSettled(koreanPacks.map(([id]) => loadKoreanCatalog(id))).then((results) => {
+      koreanResults = results;
+      koreanLoading = false;
+      refreshArtistMatches();
+    });
+    loadSavedNaxDirectory(revision)?.then(() => {
+      if (state.online) refreshArtistMatches();
+    }).catch(() => { /* The bundled and imported catalogs remain available. */ });
+    loadImportedArtistCatalogs().then((results) => {
+      importedResults = results;
+      if (results.length) refreshArtistMatches();
+    });
+  }
   const rawFields = Object.entries(data.metadata || {});
   if (rawFields.length || data.rawComment) {
     const disclosure = node('section', 'metadata-disclosure');
@@ -2141,6 +2195,7 @@ function showPromptImport(data, {
   tagLookup.addEventListener('toggle', () => { if (tagLookup.open && !tagLookupResults.childElementCount) renderTagLookup(); });
 
   function renderArtistMatches() {
+    if (!hasGeneration) return;
     artistMatches.replaceChildren(renderPromptArtistUsage(
       detectedGeneration(), artistCatalog, showArtistSample, artistSampleState,
       addRecognizedArtists, addWeightedArtists, searchArtistOnDanbooru));
@@ -2271,7 +2326,7 @@ function showPromptImport(data, {
     const referenceOnly = references.length > 0 && !hasGeneration;
     actions.replaceChildren(button(pasted ? '返回粘贴内容'
       : galleryItem ? '返回原图' : sample ? '返回样图'
-      : references.length ? '返回标签来源' : '另选原图', 'soft',
+      : references.length ? '返回标签来源' : back ? '返回图库' : '另选原图', 'soft',
       back || (pasted || sample || references.length ? closeScreen : readImagePrompts)));
     const copySelection = button(hasGeneration ? '复制所选' : '复制所选参考标签', 'soft', () =>
       copy(referenceOnly
@@ -2286,7 +2341,7 @@ function showPromptImport(data, {
       preparingFavorite = true;
       save.disabled = true;
       save.textContent = '正在准备封面…';
-      const cover = await promptFavoriteCover(data.preview, galleryItem, source.preview);
+      const cover = await promptFavoriteCover(data.preview, galleryItem, originalFile ? fallbackPreview : source.preview);
       if (revision !== screenRevision) return;
       showEditor({ section: 'knowledge', kind: 'general',
         title: pasted ? '粘贴提示词' : sample ? '样图生成信息' : '原图生成信息',
@@ -2329,7 +2384,7 @@ function showPromptImport(data, {
       findImages.disabled = !chosenReferences.length;
       actions.append(findImages);
     }
-    actions.append(copySelection);
+    if (availablePrompt) actions.append(copySelection);
     if (hasGeneration) actions.append(save);
     body.scrollTop = scroll;
   }

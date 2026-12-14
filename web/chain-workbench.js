@@ -408,6 +408,7 @@ function normalizeArtistChainDraft(value) {
         id: storedCopy.id,
         name: normalizedName.name,
         items: normalizeArtistChainItems(storedCopy.items),
+        words: window.PocketApp.styleWords.normalize(storedCopy.words, model),
       });
     }
     const activeId = value.activeCopyIds?.[model];
@@ -470,6 +471,7 @@ function persistArtistChainDraft(draft) {
       id: copy.id,
       name: copy.name,
       items: storedItems(copy.items),
+      words: window.PocketApp.styleWords.normalize(copy.words, model),
     }))])),
     activeCopyIds: { ...draft.activeCopyIds },
     compareCopyIds: { ...draft.compareCopyIds },
@@ -615,11 +617,16 @@ function currentArtistChain() {
   const draft = loadArtistChainDraft();
   const model = artistChainModels.includes(draft.selectedModel) ? draft.selectedModel : 'V5';
   const copy = activeArtistChainCopy(draft, model);
-  return { model, name: copy.name, items: copy.items };
+  return { model, name: copy.name, items: copy.items, words: copy.words };
+}
+
+function combinedArtistPrompt(chainCopy, model, character = '') {
+  return window.PocketApp.styleWords.combine(artistChainPrompt(chainCopy.items), chainCopy.words, model, character);
 }
 
 function copyCurrentArtistChain() {
-  const value = artistChainPrompt(currentArtistChain().items);
+  const chain = currentArtistChain();
+  const value = combinedArtistPrompt(chain, chain.model);
   if (value) copy(value);
 }
 
@@ -757,7 +764,7 @@ function refreshPickThumbnails() {
 }
 
 function refreshArtistChainShortcuts({ browsing = false } = {}) {
-  const { model, name, items } = currentArtistChain();
+  const { model, name, items, words } = currentArtistChain();
   const enabled = items.filter((item) => !item.disabled).length;
   const badge = byId('chain-badge');
   badge.hidden = !items.length;
@@ -770,8 +777,9 @@ function refreshArtistChainShortcuts({ browsing = false } = {}) {
     ? `${model} · 已选 ${enabled} 位` : `${model} · 启用 ${enabled}/${items.length}`;
   byId('artist-dock-open').title = `编辑 ${model} 画风串「${name}」`;
   const dockCopy = byId('artist-dock-copy');
-  dockCopy.disabled = enabled === 0;
-  dockCopy.title = `复制「${name}」中启用的画师标签`;
+  const wordCount = window.PocketApp.styleWords.active(words, model).length;
+  dockCopy.disabled = !enabled && !wordCount;
+  dockCopy.title = `复制「${name}」中启用的画师和 ${wordCount} 个画风词`;
   if (!browsing) for (const control of document.querySelectorAll('[data-chain-key]')) updateChainCard(control);
 }
 
@@ -843,6 +851,7 @@ function createArtistChainCopy(draft, model, name, items) {
     id,
     name,
     items: items.map(({ tag, key, weight, disabled, locked }) => ({ tag, key, weight, disabled, locked })),
+    words: window.PocketApp.styleWords.normalize(activeArtistChainCopy(draft, model).words, model),
   };
   draft.copies[model].push(copy);
   return copy;
@@ -920,6 +929,7 @@ function addArtistCardsToChain(cards, draft, targetModel, weights = null) {
 
 function openArtistChainWorkbench({
   back = null, defaultModel = null, initialArtists = [], initialTag = '', originalWeights = null, skippedWeights = 0,
+  initialWord = '', testRole = '',
 } = {}) {
   openScreen('画风串工作台', back);
   screen.classList.add('artist-chain-screen');
@@ -933,7 +943,12 @@ function openArtistChainWorkbench({
     for (const entry of draft.drafts[model]) pendingChainPicks.delete(entry);
   }
   const addition = addArtistCardsToChain(initialArtists, draft, activeModel, originalWeights);
-  if (initialArtists.length) persistArtistChainDraft(draft);
+  if (initialWord) {
+    const current = activeArtistChainCopy(draft, activeModel);
+    const value = window.PocketApp.styleWords.normalize(current.words, activeModel);
+    current.words = window.PocketApp.styleWords.normalize({ ...value, tags: [...value.tags, initialWord] }, activeModel);
+  }
+  if (initialArtists.length || initialWord) persistArtistChainDraft(draft);
 
   let koreanResults = [];
   let importedResults = [];
@@ -1045,7 +1060,7 @@ function openArtistChainWorkbench({
   const normalization = node('div', 'artist-chain-normalization');
   normalization.append(weightTotal, normalizeButton);
   const copyButton = button('复制画风串', 'primary artist-chain-copy-button', () => {
-    const value = artistChainPrompt(draft.drafts[activeModel]);
+    const value = combinedArtistPrompt(activeArtistChainCopy(draft, activeModel), activeModel);
     if (value) copy(value);
   });
   const saveStatus = node('p', 'artist-chain-save-status', artistChainStorageMessage || '草稿会自动保存在本机。');
@@ -1069,8 +1084,20 @@ function openArtistChainWorkbench({
   const comparisonGrid = node('div', 'artist-chain-compare-grid');
   comparison.append(comparisonHeading, comparisonStatus, comparisonGrid);
 
+  const wordPanel = window.PocketApp.styleWords.panel({
+    focusWord: initialWord,
+    current: () => ({ model: activeModel, ...activeArtistChainCopy(draft, activeModel) }),
+    artists: () => artistChainPrompt(draft.drafts[activeModel]),
+    change: (words) => {
+      activeArtistChainCopy(draft, activeModel).words = words;
+      saveDraft();
+      renderPreview();
+      renderComparison();
+    },
+  });
   const testCharacter = window.PocketApp.fanworkAtlas.workbenchPanel({
-    getStylePrompt: () => artistChainPrompt(draft.drafts[activeModel]),
+    testRole,
+    getStylePrompt: (character) => combinedArtistPrompt(activeArtistChainCopy(draft, activeModel), activeModel, character),
     reopen: () => openArtistChainWorkbench({ back, defaultModel: activeModel }),
   });
   const extraPanel = (label, ...contents) => {
@@ -1079,8 +1106,14 @@ function openArtistChainWorkbench({
     return panel;
   };
   const copiesPanel = extraPanel('管理草稿与 A/B/C 对比', copiesSection, comparison);
-  workbench.append(modelControls, layout, extraPanel('选角色试画风', testCharacter), copiesPanel, intro);
+  const rolePanel = extraPanel('选角色试画风', testCharacter);
+  workbench.append(modelControls, wordPanel.box, layout, rolePanel, copiesPanel, intro);
   body.append(workbench);
+  if (initialWord) wordPanel.box.open = true;
+  if (testRole) {
+    rolePanel.open = true;
+    requestAnimationFrame(() => rolePanel.scrollIntoView({ block: 'center' }));
+  }
   const galleryButton = button('用当前画风串找图', 'soft', () => {
     const value = draft.drafts[activeModel].filter((item) => !item.disabled)
       .map((item) => PocketSources.tagGalleryTag(item.tag)).filter(Boolean).join(' ');
@@ -1130,17 +1163,16 @@ function openArtistChainWorkbench({
     saveCopy.disabled = atCapacity;
     copyStatus.textContent = atCapacity
       ? `当前模型的 ${artistChainCopiesPerModel} 份副本已用完；仍可切换和继续编辑现有副本。`
-      : `每个模型最多 ${artistChainCopiesPerModel} 份。副本会保存倍率、锁定和停用状态。`;
+      : `每个模型最多 ${artistChainCopiesPerModel} 份。副本保留画风词、倍率、锁定和停用状态。`;
     copyStatus.classList.toggle('danger', atCapacity);
   }
 
   function renderPreview() {
     const items = draft.drafts[activeModel];
-    const value = artistChainPrompt(items);
+    const value = combinedArtistPrompt(activeArtistChainCopy(draft, activeModel), activeModel);
+    wordPanel.update();
     const enabled = items.filter((item) => !item.disabled).length;
-    preview.textContent = items.length
-      ? value || '所有画师均已停用；实时预览与复制为空。'
-      : '尚未加入画师。';
+    preview.textContent = value || (items.length ? '所有画师均已停用。' : '可加入画师或先选择画风词。');
     preview.classList.toggle('muted', !value);
     copyButton.disabled = !value;
     count.textContent = `${items.length} 位 · ${enabled} 启用`;
@@ -1155,7 +1187,7 @@ function openArtistChainWorkbench({
     const enabled = chainCopy.items.filter((item) => !item.disabled).length;
     heading.append(node('h3', '', `${letter} · ${chainCopy.name}`),
       node('span', 'muted', `${enabled} / ${chainCopy.items.length} 启用`));
-    const value = artistChainPrompt(chainCopy.items);
+    const value = combinedArtistPrompt(chainCopy, activeModel);
     const prompt = node('div', 'prompt artist-chain-compare-prompt',
       value || (chainCopy.items.length ? '所有画师均已停用。' : '这份草稿为空。'));
     prompt.classList.toggle('muted', !value);
@@ -1202,8 +1234,10 @@ function openArtistChainWorkbench({
   function comparisonChanges(activeCopy, other, letter) {
     const diff = node('div', 'artist-chain-compare-diff');
     const changes = compareArtistChainCopies(activeCopy.items, other.items);
-    if (!Object.values(changes).some((items) => items.length)) {
-      diff.append(node('p', 'artist-chain-compare-same', '画师、倍率与停用状态和 A 一致。'));
+    const from = window.PocketApp.styleWords.active(activeCopy.words, activeModel).join(', ');
+    const to = window.PocketApp.styleWords.active(other.words, activeModel).join(', ');
+    if (from === to && !Object.values(changes).some((items) => items.length)) {
+      diff.append(node('p', 'artist-chain-compare-same', '画风词、画师、倍率和停用状态与 A 一致。'));
       return diff;
     }
     diff.append(node('h4', '', `A → ${letter} 的差异`));
@@ -1215,6 +1249,7 @@ function openArtistChainWorkbench({
       group.append(node('h5', '', title), list);
       diff.append(group);
     };
+    if (from !== to) appendGroup('画风词', [`${from || '无'} → ${to || '无'}`]);
     appendGroup('新增', changes.removed.map((item) => item.tag));
     appendGroup('移除', changes.added.map((item) => item.tag));
     appendGroup('倍率变化', changes.weights.map(({ item, other: match }) =>

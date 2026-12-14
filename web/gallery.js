@@ -154,7 +154,7 @@ function galleryThumbnail(item, session, open = null) {
   tile.setAttribute('aria-label', `查看原图：${galleryItemAlt(item)}`);
 
   const frame = node('span', 'nai-gallery-thumb-frame');
-  const status = node('span', 'nai-gallery-thumb-status', '正在读取缩略图…');
+  const status = node('span', 'nai-gallery-thumb-status', item.previewUrl ? '正在读取原图…' : '正在读取缩略图…');
   const image = node('img', 'nai-gallery-thumb-image');
   image.alt = galleryItemAlt(item);
   image.loading = 'lazy';
@@ -168,7 +168,7 @@ function galleryThumbnail(item, session, open = null) {
   image.addEventListener('error', () => {
     image.classList.remove('is-loading', 'is-loaded');
     status.hidden = false;
-    status.textContent = '缩略图读取失败\n点按查看原图';
+    status.textContent = item.previewUrl ? '原图读取失败，点按重试' : '缩略图读取失败\n点按查看原图';
   });
   image.src = item.previewUrl || galleryImageUrl(item, true);
   frame.append(image, status);
@@ -186,6 +186,10 @@ function galleryThumbnail(item, session, open = null) {
 
 function galleryEmptyState() {
   const empty = node('div', 'nai-gallery-empty');
+  if (galleryUsesDesktop()) {
+    empty.append(node('p', '', '想在原文件移走后也能查看？可手动保存小预览和参数。'));
+    return empty;
+  }
   empty.append(
     icon('image'),
     node('h2', '', '还没有收藏图片'),
@@ -398,8 +402,9 @@ function showGalleryFolder(folder) {
       status.textContent = '文件夹里没有可读取的 PNG、WebP 或 JPEG 图片。';
       return;
     }
-    status.textContent = `${current.total} 张图片 · 点图查看提示词与参数`;
-    const all = button('整批存到图库', 'primary', () => galleryImportDesktop(session, all, current));
+    const collapsed = current.skippedPreviews > 0 ? ` · 已隐藏 ${current.skippedPreviews} 张有原图的缓存缩略图` : '';
+    status.textContent = `${current.total} 张图片${collapsed} · 点图直读原图与参数，不另存副本`;
+    const all = button('批量存小预览', 'soft', () => galleryImportDesktop(session, all, current));
     actions.append(all);
     const move = target => {
       if (!galleryDesktopImportBusy) showPage(target);
@@ -413,7 +418,7 @@ function showGalleryFolder(folder) {
         tile.disabled = true;
         const previousScroll = body.scrollTop;
         try {
-          const summary = await readSameOriginPromptPhoto(item.previewUrl);
+          const summary = await readSameOriginPromptPhoto(item.previewUrl, { showOriginal: true });
           if (!active()) return;
           summary.galleryName = item.name;
           showPromptImport(summary, { back: () => showPage(current.page, previousScroll) });
@@ -442,8 +447,7 @@ async function appendGalleryFolders(target, session, revision) {
       const name = folder.available ? folder.name : `${folder.name}（暂不可用）`;
       items.append(button(name, 'soft', () => showGalleryFolder(folder)));
     }
-    target.append(node('h2', '', '已添加的文件夹'), items);
-    target.hidden = false;
+    target.append(items);
   } catch (error) {
     if (session === gallerySession && revision === screenRevision) {
       target.append(node('p', 'nai-gallery-note', galleryErrorMessage(error, '无法读取已添加的文件夹。')));
@@ -453,11 +457,13 @@ async function appendGalleryFolders(target, session, revision) {
 }
 
 function galleryListActions(session) {
-  const trigger = button('导入图片', 'primary', () => galleryImport(session, trigger));
-  actions.replaceChildren(trigger);
   if (galleryUsesDesktop()) {
-    const folder = button('选择图片文件夹', 'soft', () => chooseGalleryFolder(session, folder));
-    actions.append(folder);
+    const folder = button('选择图片文件夹', 'primary', () => chooseGalleryFolder(session, folder));
+    const save = button('选图存小预览', 'soft', () => galleryImportDesktop(session, save));
+    actions.replaceChildren(folder, save);
+  } else {
+    const trigger = button('导入图片', 'primary', () => galleryImport(session, trigger));
+    actions.replaceChildren(trigger);
   }
 }
 
@@ -472,6 +478,7 @@ async function galleryLoad(session, requestedPage, requestedScroll) {
   const links = node('div', 'gallery-shortcuts');
   for (const [label, glyph, run] of [
     ['在线图包', 'folder', () => showPackSources(remember())],
+    ...(galleryUsesDesktop() || window.Pocket ? [['韩国 HF 资源', 'image', () => window.PocketApp.hf.hub(remember())]] : []),
     ['外站找图', 'search', () => showTagGalleries('', remember())],
     ['读图提词', 'image', () => readImagePrompts(remember())],
   ]) {
@@ -499,18 +506,19 @@ async function galleryLoad(session, requestedPage, requestedScroll) {
 
     body.replaceChildren(links);
     screenBack = () => { galleryScroll = body.scrollTop; closeScreen(); };
-    const heading = node('section', 'nai-gallery-heading');
-    heading.append(
-      node('h2', '', `本地图库 · ${total} 张`),
-      node('p', 'nai-gallery-note', `本机占用 ${galleryFormatBytes(bytes)} · 新导入只保存预览和生成信息`),
-    );
-    body.append(heading);
     if (galleryUsesDesktop()) {
       const folders = node('section', 'nai-gallery-heading');
-      folders.hidden = true;
+      folders.append(node('h2', '', '原图文件夹'),
+        node('p', 'nai-gallery-note', '选择一次，之后从这里打开。直接读原文件，不复制图片。'));
       body.append(folders);
       appendGalleryFolders(folders, session, revision);
     }
+    const heading = node('section', 'nai-gallery-heading');
+    heading.append(
+      node('h2', '', `${galleryUsesDesktop() ? '已存小预览' : '本地图库'} · ${total} 张`),
+      node('p', 'nai-gallery-note', `本机占用 ${galleryFormatBytes(bytes)} · ${galleryUsesDesktop() ? '只保留小图和参数，请另行保管原图' : '新导入只保存预览和生成信息'}`),
+    );
+    body.append(heading);
 
     if (!items.length) {
       galleryPage = 0;

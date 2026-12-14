@@ -584,10 +584,17 @@ func (source *communityArchiveSource) ReadAt(buffer []byte, offset int64) (int, 
 }
 
 func (source *communityArchiveSource) fetchRange(offset, length int64) ([]byte, error) {
+	if source == nil || !communityArchiveSourceConfigValid(source.total, source.sourceURL, source.sourceCommit) {
+		return nil, errors.New("invalid community archive")
+	}
+	return source.fetchPinnedRange(context.Background(), offset, length)
+}
+
+// Callers supply a validated community archive or one of the bundled fixed study sources.
+func (source *communityArchiveSource) fetchPinnedRange(ctx context.Context, offset, length int64) ([]byte, error) {
 	if source == nil || source.client == nil || offset < 0 || length < 1 ||
 		length > communityMaxRangeBytes || offset > source.total ||
-		length > source.total-offset ||
-		!communityArchiveSourceConfigValid(source.total, source.sourceURL, source.sourceCommit) {
+		length > source.total-offset {
 		return nil, errors.New("invalid community range")
 	}
 	last := offset + length - 1
@@ -600,7 +607,7 @@ func (source *communityArchiveSource) fetchRange(offset, length int64) ([]byte, 
 		if !communityAllowedSourceURL(current, redirects, source.sourceURL) {
 			return nil, errors.New("unexpected community source host")
 		}
-		request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, current.String(), nil)
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, current.String(), nil)
 		if err != nil {
 			return nil, err
 		}

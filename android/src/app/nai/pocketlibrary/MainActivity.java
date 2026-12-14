@@ -162,7 +162,18 @@ public final class MainActivity extends Activity {
             if ("/style.css".equals(path)) return response("text/css", getAssets().open("style.css"), false);
             if ("/artist-discovery.css".equals(path)) return response("text/css", getAssets().open("artist-discovery.css"), false);
             if ("/artist-vision.json".equals(path)) return response("application/json", getAssets().open("artist-vision.json"), false);
-            if ("/artist-discovery.js".equals(path) || "/artist-similarity.js".equals(path)) {
+            if (path.startsWith("/api/hf-study/")) {
+                String key = path.substring("/api/hf-study/".length());
+                if (key.matches("roles|weights|b|f|m|dictionary")) {
+                    return response("application/json", new java.util.zip.GZIPInputStream(
+                            getAssets().open("studies/hf-" + key + ".json.gz")), false);
+                }
+                if (!key.matches("0|[1-9][0-9]{0,5}")) return unavailable();
+                HfStudies.Entry entry = HfStudies.get(getAssets(), photoCache, Integer.parseInt(key));
+                return response(entry.type, new ByteArrayInputStream(entry.bytes), false);
+            }
+            if ("/artist-discovery.js".equals(path) || "/artist-similarity.js".equals(path) ||
+                    "/style-words.js".equals(path) || "/hf-studies.js".equals(path)) {
                 return response("text/javascript", getAssets().open(path.substring(1)), false);
             }
             if ("/core-state.js".equals(path)) return response("text/javascript", getAssets().open("core-state.js"), false);

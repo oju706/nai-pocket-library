@@ -44,6 +44,10 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $apk = [System.IO.Compression.ZipFile]::Open($unsigned,[System.IO.Compression.ZipArchiveMode]::Update)
 try {
     $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($apk,(Join-Path $dex 'classes.dex'),'classes.dex')
+    foreach ($study in (Get-ChildItem -LiteralPath (Join-Path $project 'desktop/studies') -File -Filter 'hf-*')) {
+        if ($study.Name -notmatch '^hf-(map\.bin|(roles|weights|dictionary|b|f|m)\.json\.gz)$') { throw '未知的 HF 索引文件' }
+        $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($apk,$study.FullName,('assets/studies/' + $study.Name))
+    }
 } finally { $apk.Dispose() }
 
 $key = Join-Path $SigningDirectory 'nai-pocket-release.p12'

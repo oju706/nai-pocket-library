@@ -43,6 +43,10 @@ final class SharedStyleRemote implements SharedStyleZip.Source {
         return bytes;
     }
 
+    static byte[] studyRange(HfStudies.Archive archive, int offset, int length) throws IOException {
+        return new SharedStyleRemote(archive.url, archive.commit, archive.size, null).read(offset, length).array();
+    }
+
     @Override
     public ByteBuffer read(long offset, int length) throws IOException {
         if (offset < 0 || length < 0 || length > MAX_RANGE || offset > bytes - length) {

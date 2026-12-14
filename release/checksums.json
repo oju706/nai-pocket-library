@@ -1,27 +1,27 @@
 [
   {
     "Name": "NAI-Pocket-Library.apk",
-    "Bytes": 3840090,
-    "SHA256": "416435faca9d6c0fa54bc72173582826c83eca2c0b7857a8fd2d682b9de678a7"
+    "Bytes": 4373231,
+    "SHA256": "3f706d4d4a5365335875fc09f6c324e3e528068e8eb33a26d3428331c096f606"
   },
   {
     "Name": "NAI-Pocket-Library-source.zip",
-    "Bytes": 3933180,
-    "SHA256": "e850ffedc0b0966e89bcb996ca88f315111d068335c357854516542d4f63880c"
+    "Bytes": 4477058,
+    "SHA256": "1429b037357dda12bc7952550f431f56a318acfd94fd5f4e0268421515b3e1e3"
   },
   {
     "Name": "NAI-Pocket-Library-Windows-x64.zip",
-    "Bytes": 7136922,
-    "SHA256": "448856aa8a58c97a4eed65e12aa909c962f6d44bc264c7c264810ec9e7e721a8"
+    "Bytes": 7678498,
+    "SHA256": "2811860297ec5a5c10249abbb27f8cc7c4cdc2c01d0eb0b8e8e09cadf8c4923a"
   },
   {
     "Name": "update.json",
-    "Bytes": 425,
-    "SHA256": "55d978c67b3b432840f7b5a19906e006890561d8d30367c9836299d94b952aa4"
+    "Bytes": 432,
+    "SHA256": "59adf26a8f4d4546cda391b994b00d4f276cf2fae10389d10c9e2c615b40a1ce"
   },
   {
     "Name": "desktop-update.json",
-    "Bytes": 444,
-    "SHA256": "4404b711fc0626e828322efd861efb1344aadb804d6947efe5b8b7c08a751d17"
+    "Bytes": 451,
+    "SHA256": "1228aa833c27a4e5586900029faa7904355d3f39b365ce779e6b179f908043f6"
   }
 ]

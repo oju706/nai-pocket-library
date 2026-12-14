@@ -31,7 +31,7 @@ import (
 
 const (
 	appID       = "nai-pocket-library.desktop"
-	appVersion  = "1.3.35"
+	appVersion  = "1.3.37"
 	desktopPort = 17619
 
 	desktopWindowQuery        = "window"
@@ -507,6 +507,10 @@ func (app *application) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 
+	if strings.HasPrefix(request.URL.Path, hfStudyRoute) {
+		app.community.serveStudy(writer, request)
+		return
+	}
 	switch request.URL.Path {
 	case "/":
 		headers.Set("Location", "/index.html")

@@ -1300,6 +1300,14 @@ async function importPack(address = '') {
 function showPackSources(back = null) {
   openScreen('图包管理', back);
   const restore = () => showPackSources(back);
+  if (desktopApp || window.Pocket) {
+    const hf = toolSection('韩国 HF 资源', '430 词效果对照 · 977 张构图测试 · 18,235 张角色样图 · 1,093 张词典配图。按需读取，免下整包。');
+    const tools = node('div', 'tool-actions');
+    for (const [id,label] of [['weights','画风对照'],['b','构图测试'],['roles','V5 角色样图'],['dictionary','词典配图']]) {
+      tools.append(button(label, 'soft compact', () => window.PocketApp.hf.hub(restore,id)));
+    }
+    hf.append(tools);
+  }
   if (desktopApp) {
     const list = toolSection('在线图包', '点开目录即可浏览，缩略图和原图按需加载。');
     for (const pack of state.galleryPacks) {
@@ -1891,6 +1899,7 @@ function render() {
     if (window.Pocket || desktopApp) {
       entryGroup.append(
         button('在线社区画风', 'soft compact', () => showRemoteSharedStylePack()),
+        button('韩国 HF 资源', 'soft compact', () => window.PocketApp.hf.hub()),
         button('自定义图库', 'soft compact', () => showOnlinePack()),
       );
     }
@@ -1901,12 +1910,14 @@ function render() {
     const entryGroup = node('div', 'resource-entry-group');
     entryGroup.setAttribute('role', 'group');
     entryGroup.setAttribute('aria-label', '同人角色标签图站入口');
+    if (window.Pocket || desktopApp) entryGroup.append(button('V5 角色样图','soft compact',()=>window.PocketApp.hf.hub(null,'roles')));
     entryGroup.append(button('外站找图',
       'soft compact', () => showTagGalleries(query.value)));
     resourceTabs.append(entryGroup);
   }
   if (state.section === 'knowledge') {
     resourceTabs.append(button('画面标签字典', 'soft compact', () => showVisualTagDictionary()));
+    if (window.Pocket || desktopApp) resourceTabs.append(button('HF 词典配图','soft compact',()=>window.PocketApp.hf.hub(null,'dictionary')));
     if (state.mode === 'online') {
       for (const [value, label] of [['basic', '中文知识'], ['images', '在线图鉴'], ['references', '原帖资料']]) {
         resourceTabs.append(chip(label, state.knowledgeTab === value, () => {
@@ -2318,6 +2329,7 @@ let screenBack = null;
 let screenRevision = 0;
 
 function openScreen(title, back = null, wide = false) {
+  releaseLocalPromptUrl();
   if (!byId('quick-weights').hidden) window.PocketApp.chain.toggleQuickWeights(false);
   screenRevision++;
   screenBack = back;
@@ -2336,6 +2348,7 @@ function openScreen(title, back = null, wide = false) {
 }
 
 function closeScreen() {
+  releaseLocalPromptUrl();
   screenRevision++;
   screen.classList.remove('finding-artists');
   screenBack = null;

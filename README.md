@@ -8,6 +8,20 @@
 
 「在 App 内打开官网」会在独立的网页页签保留站点自己的搜索、登录和浏览方式。Gelbooru 的图库接口需要用户 ID 和 API Key，直接打开官网可使用站点自己的访问方式。来源选择参考 [NAI Launcher v4.3.1](https://github.com/Aaalice233/Aaalice_NAI_Launcher/releases/tag/v4.3.1)。
 
+## 1.3.37 · Android 和 Windows
+
+- 画风串工作台的「画风与质量词」扩展到 455 个中英文词，分为 25 类。其中 430 个可直接查看基准图，比较放在正向、负向和不同权重下的效果。选词仅添加英文原词。六组搭配、V5 和 V4.5 独立草稿、自动质量词去重都可用。
+- 「图库 → 韩国 HF 资源」新增 977 张构图测试、18,235 张角色样图、1,093 张词典配图。构图测试可读生成请求，按角色复制提示词，也可把识别出的画师带入工作台。角色可按作品或名字搜索。词典配图仅有编号。图片按需从作者仓库加载，离线可以查目录。
+- Windows 直接查看本机原图。文件夹里能匹配原图的缓存副本会自动隐藏。小预览可按需保存。未删除本地文件。
+
+感谢 [bequiet / baqu2213 的 NAIA 画风和角色对照](https://huggingface.co/baqu2213/PoemForSmallFThings/tree/main/NAIA/2026) 和 [okawaritsuika 的构图测试及配图](https://huggingface.co/datasets/okawaritsuika/nai-shared-styles/tree/main?not-for-all-audiences=true)。这批资源按发布版本建立小型索引，未打包作者图片或原帖提示词。图例未经逐张分级，点击后才加载。原作者及原帖的使用条件继续适用。[索引说明](docs/HF资源.md)
+
+## 1.3.36 · 本地测试
+
+- 打开「画风串工作台 → 画风与质量词」，可搜中文或英文，点选 6 组搭配，或从 64 个词中逐个添加。V4.5 隐藏 4 个 V5 复杂度词。每份草稿独立记住选词和官网预设。复制整串会带上选词，也可只复制画师或只复制词。
+- Windows 的「读图」和「图库 → 选择图片文件夹」直接展示原图，可切换原始尺寸和适应窗口。浏览不生成小预览，需要时可主动保存小预览或收藏带封面的提示词。
+- Windows 文件夹图库会隐藏能与同目录原图配对的 .thumbs 缩略图，保留找不到原图的图片。已有文件夹点「重新扫描」即可刷新。直接选中无参数的缓存副本时会提示对应原图名。
+
 ## 1.3.35 · Android 和 Windows
 
 - 在「画师 → 看图找画师」点选 1 至 3 张样图，或从收藏、本机选图。每批优先找 7 位相近画师，另外 2 位探索不同方向。可按综合、配色、线条或明暗匹配，点「上一批」可以回看。也能从韩国主库的画师详情开始。
@@ -180,7 +194,7 @@
 
 ## 构建与发布
 
-当前安卓版本为 1.3.35（versionCode 36），包名为 `app.nai.pocketlibrary`。构建使用 Windows 上的 PowerShell、JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。Windows 便携版的构建入口是 `desktop/build.ps1`。
+当前安卓版本为 1.3.37（versionCode 38），包名为 `app.nai.pocketlibrary`。构建使用 Windows 上的 PowerShell、JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。Windows 便携版的构建入口是 `desktop/build.ps1`。
 
 脚本使用下面的便携工具目录。可用 `-ToolCache` 指定目录位置。
 

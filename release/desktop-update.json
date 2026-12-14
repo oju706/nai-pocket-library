@@ -1,8 +1,8 @@
 {
   "app": "nai-pocket-library.desktop",
-  "version": "1.3.35",
+  "version": "1.3.37",
   "file": "NAI-Pocket-Library-Windows-x64.zip",
-  "bytes": 7136922,
-  "sha256": "448856aa8a58c97a4eed65e12aa909c962f6d44bc264c7c264810ec9e7e721a8",
-  "notes": "新增「画师 → 看图找画师」，可按样图、本机图片或收藏找相似画师，支持复制标签和加入 V5 工作台。优化画师页、权重快调及图库，新增珊瑚夜色和白昼主题。"
+  "bytes": 7678498,
+  "sha256": "2811860297ec5a5c10249abbb27f8cc7c4cdc2c01d0eb0b8e8e09cadf8c4923a",
+  "notes": "修复 Windows 文件夹误读缩略图，默认直读原图。工作台新增 455 个中英画风与质量词，430 个可看倍率对照。图库加入韩国 HF 构图测试、角色样图和词典配图，按需读图。"
 }

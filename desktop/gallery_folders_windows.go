@@ -49,8 +49,9 @@ type galleryFolderItem struct {
 }
 
 type galleryFolderIndex struct {
-	items []galleryFolderItem
-	paths map[string]string
+	items           []galleryFolderItem
+	paths           map[string]string
+	skippedPreviews int
 }
 
 type galleryFolders struct {
@@ -270,6 +271,40 @@ func (folders *galleryFolders) remove(writer http.ResponseWriter, request *http.
 	return nil
 }
 
+// A cache can contain both .thumbs/name.png.large.thumb.jpg and
+// .thumbs/v2/name.png.large.thumb.jpg. Only collapse a preview when the
+// corresponding original is already in this scan. Never search a parent
+// outside the selected folder, and keep unpaired files visible.
+func (index *galleryFolderIndex) preferOriginals() {
+	kept := index.items[:0]
+	for _, item := range index.items {
+		rel := strings.ToLower(item.RelativePath)
+		if strings.HasSuffix(rel, ".thumb.jpg") || strings.HasSuffix(rel, ".thumb.jpeg") {
+			parent, leaf := filepath.Split(filepath.FromSlash(rel))
+			dir := filepath.Clean(parent)
+			if filepath.Base(dir) == "v2" {
+				dir = filepath.Dir(dir)
+			}
+			if filepath.Base(dir) == ".thumbs" {
+				base := strings.TrimSuffix(strings.TrimSuffix(leaf, filepath.Ext(leaf)), ".thumb")
+				switch filepath.Ext(base) {
+				case ".small", ".medium", ".large":
+					base = strings.TrimSuffix(base, filepath.Ext(base))
+				}
+				original := filepath.ToSlash(filepath.Join(filepath.Dir(dir), base))
+				if localZipImageExtension[filepath.Ext(base)] && index.paths[galleryFolderID(original)] != "" {
+					delete(index.paths, item.ID)
+					index.skippedPreviews++
+					continue
+				}
+			}
+		}
+		kept = append(kept, item)
+	}
+	clear(index.items[len(kept):])
+	index.items = kept
+}
+
 func scanGalleryFolder(ctx context.Context, entry galleryFolderEntry) (*galleryFolderIndex, error) {
 	index := &galleryFolderIndex{items: []galleryFolderItem{}, paths: make(map[string]string)}
 	err := filepath.WalkDir(entry.Path, func(path string, child fs.DirEntry, walkErr error) error {
@@ -320,6 +355,7 @@ func scanGalleryFolder(ctx context.Context, entry galleryFolderEntry) (*galleryF
 	if err != nil {
 		return nil, err
 	}
+	index.preferOriginals()
 	sort.SliceStable(index.items, func(i, j int) bool {
 		return strings.ToLower(index.items[i].RelativePath) < strings.ToLower(index.items[j].RelativePath)
 	})
@@ -349,6 +385,7 @@ func (folders *galleryFolders) images(writer http.ResponseWriter, request *http.
 	}
 	view := entry.view()
 	items := []galleryFolderItem{}
+	skipped := 0
 	if view.Available {
 		index := folders.indexes[entry.ID]
 		if index == nil || query.Get("refresh") == "1" {
@@ -359,6 +396,7 @@ func (folders *galleryFolders) images(writer http.ResponseWriter, request *http.
 			folders.indexes[entry.ID] = index
 		}
 		items = index.items
+		skipped = index.skippedPreviews
 	} else {
 		delete(folders.indexes, entry.ID)
 	}
@@ -367,12 +405,13 @@ func (folders *galleryFolders) images(writer http.ResponseWriter, request *http.
 	start := page * personalGalleryPageSize
 	end := min(len(items), start+personalGalleryPageSize)
 	writePersonalGalleryJSON(writer, request, struct {
-		Items  []galleryFolderItem `json:"items"`
-		Total  int                 `json:"total"`
-		Page   int                 `json:"page"`
-		Pages  int                 `json:"pages"`
-		Folder galleryFolderView   `json:"folder"`
-	}{items[start:end], len(items), page, pages, view})
+		Items           []galleryFolderItem `json:"items"`
+		Total           int                 `json:"total"`
+		Page            int                 `json:"page"`
+		Pages           int                 `json:"pages"`
+		Folder          galleryFolderView   `json:"folder"`
+		SkippedPreviews int                 `json:"skippedPreviews"`
+	}{items[start:end], len(items), page, pages, view, skipped})
 	return nil
 }
 

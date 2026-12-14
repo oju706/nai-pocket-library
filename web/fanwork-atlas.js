@@ -1072,13 +1072,13 @@
     loadStatus(target);
   }
 
-  function workbenchPanel({ getStylePrompt, reopen } = {}) {
+  function workbenchPanel({ getStylePrompt, reopen, testRole = '' } = {}) {
     const section = make('section', 'form compact');
     section.append(make('strong', '', '试画风角色'));
     const actions = make('div', 'tool-actions');
     const input = make('textarea', 'prompt compact');
     input.setAttribute('aria-label', '试画风角色提示词');
-    input.value = rolePrompt();
+    input.value = testRole || rolePrompt();
     const save = () => saveRolePrompt(input.value);
     input.addEventListener('change', save);
     const clear = buttonNode('清除', () => {
@@ -1092,9 +1092,7 @@
       });
     });
     const copyCombined = buttonNode('复制试画风提示词', () => {
-      const style = typeof getStylePrompt === 'function' ? getStylePrompt() : '';
-      const combined = [style, input.value].map((value) => String(value || '').trim()).filter(Boolean).join(', ');
-      copyPrompt(combined);
+      copyPrompt(typeof getStylePrompt === 'function' ? getStylePrompt(input.value) : input.value.trim());
     });
     actions.append(openAtlas, clear, copyCombined);
     section.append(actions, input);
