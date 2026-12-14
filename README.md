@@ -8,6 +8,15 @@
 
 「在 App 内打开官网」会在独立的网页页签保留站点自己的搜索、登录和浏览方式。Gelbooru 的图库接口需要用户 ID 和 API Key，直接打开官网可使用站点自己的访问方式。来源选择参考 [NAI Launcher v4.3.1](https://github.com/Aaalice233/Aaalice_NAI_Launcher/releases/tag/v4.3.1)。
 
+## 1.3.35 · Android 和 Windows
+
+- 在「画师 → 看图找画师」点选 1 至 3 张样图，或从收藏、本机选图。每批优先找 7 位相近画师，另外 2 位探索不同方向。可按综合、配色、线条或明暗匹配，点「上一批」可以回看。也能从韩国主库的画师详情开始。
+- 点爱心存入「我的词库」，点右下角查看画师。选中的画师可直接复制标签或带入 V5 工作台调权重。个人参考图只在本机分析，不会写到提示词里。
+- 画风索引覆盖 bequiet / baqu2213 三个韩国 V5 图包按名称去重后的 46,852 位画师。匹配使用每人一张样图的颜色、亮度和纹理统计，发色和背景也会影响结果。索引内置，未缓存样图要联网加载，免下载完整图包。
+- 新增珊瑚夜色和珊瑚白昼两种界面。未选过配色时默认用夜色，可通过顶部配色按钮切换。保留原有收藏和已选配色。
+
+开发者可在装有 sharp 的 Node.js 环境运行 `node tools/generate-artist-vision.cjs <三个韩国原图包所在目录>`，根据 web 下的韩国目录重新生成画风索引。
+
 ## 1.3.34 · Android 和 Windows
 
 - 修复同人图鉴云同步，支持 Atlas 分片清单以及旧版整包下载和导入。新版图鉴 v5.35.0 包含 190,095 个角色与 78,975 套服装。 [Atlas 仓库](https://github.com/oju706/fanwork-atlas)
@@ -171,7 +180,7 @@
 
 ## 构建与发布
 
-当前安卓版本为 1.3.34（versionCode 35），包名为 `app.nai.pocketlibrary`。构建使用 Windows 上的 PowerShell、JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。Windows 便携版的构建入口是 `desktop/build.ps1`。
+当前安卓版本为 1.3.35（versionCode 36），包名为 `app.nai.pocketlibrary`。构建使用 Windows 上的 PowerShell、JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。Windows 便携版的构建入口是 `desktop/build.ps1`。
 
 脚本使用下面的便携工具目录。可用 `-ToolCache` 指定目录位置。
 

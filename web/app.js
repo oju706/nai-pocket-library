@@ -186,7 +186,7 @@ function syncFavoriteControls(identity) {
   for (const control of document.querySelectorAll('[data-favorite-card]')) {
     if (control.dataset.favoriteCard !== identity) continue;
     const compact = control.classList.contains('artist-card-favorite');
-    control.textContent = compact ? '♥' : '已收藏';
+    control.replaceChildren(compact ? icon('heart') : '已收藏');
     control.className = compact ? 'soft compact artist-card-favorite' : 'soft compact';
     control.disabled = true;
     control.setAttribute('aria-pressed', 'true');
@@ -229,7 +229,7 @@ function favoriteControl(card, compact = false) {
   const favorite = button(favoriteLabel, compact ? 'soft compact artist-card-favorite' : 'soft compact', async () => {
     favorite.disabled = true;
     favorite.setAttribute('aria-busy', 'true');
-    favorite.textContent = compact ? '♡' : '收藏中…';
+    if (!compact) favorite.textContent = '收藏中…';
     const revision = screenRevision;
     try {
       const result = await saveFavorite(card);
@@ -238,7 +238,7 @@ function favoriteControl(card, compact = false) {
       }
     } catch {
       if (revision !== screenRevision) return;
-      favorite.textContent = compact ? '♡' : '♡ 收藏';
+      if (!compact) favorite.textContent = '♡ 收藏';
       favorite.disabled = false;
       favorite.removeAttribute('aria-busy');
       toast('收藏失败，请检查手机剩余空间后重试。');
@@ -248,7 +248,7 @@ function favoriteControl(card, compact = false) {
   favorite.dataset.favoriteTitle = card.title;
   favorite.setAttribute('aria-pressed', String(Boolean(existing)));
   if (compact) {
-    favorite.textContent = existing ? '♥' : '♡';
+    favorite.replaceChildren(icon('heart'));
     favorite.setAttribute('aria-label', existing ? `${card.title} · 已收藏` : `收藏 ${card.title}`);
     favorite.title = existing ? '已收藏' : '收藏';
   }
@@ -1111,6 +1111,7 @@ function searchTagGalleryInLibrary(tagValue, back = null, returnLabel = '返回�
     showManualTagEditor(name);
     return;
   }
+  const origin = currentBrowseView();
   if (screen.open) closeScreen();
   state.section = kind.section;
   state.mode = 'online';
@@ -1127,7 +1128,7 @@ function searchTagGalleryInLibrary(tagValue, back = null, returnLabel = '返回�
     state.artistSource = 'korean';
   }
   state.tagGalleryReturn = typeof back === 'function'
-    ? { back, label: returnLabel, section: kind.section, mode: 'online' }
+    ? { back: () => { restoreBrowseView(origin); back(); }, label: returnLabel, section: kind.section, mode: 'online' }
     : null;
   query.value = name;
   render();
@@ -1297,10 +1298,10 @@ async function importPack(address = '') {
 }
 
 function showPackSources(back = null) {
-  openScreen('其他图包', back);
+  openScreen('图包管理', back);
+  const restore = () => showPackSources(back);
   if (desktopApp) {
     const list = toolSection('在线图包', '点开目录即可浏览，缩略图和原图按需加载。');
-    const restore = () => showPackSources(back);
     for (const pack of state.galleryPacks) {
       const row = node('div', 'pack-source pack-source-row');
       const label = node('div');
@@ -1327,14 +1328,14 @@ function showPackSources(back = null) {
   start.classList.add('pack-source-start');
   const shortcuts = node('div', 'pack-start-actions');
   shortcuts.append(
-    button('自定义 GitHub', 'primary', () => showOnlinePack(showPackSources)),
+    button('自定义 GitHub', 'primary', () => showOnlinePack(restore)),
     button(window.Pocket ? '导入本地 ZIP' : '打开本地 ZIP', 'soft', () => {
       closeScreen();
       importPack();
     }),
   );
   if (window.Pocket) {
-    shortcuts.append(button('在线社区画风', 'soft', () => showRemoteSharedStylePack(showPackSources)));
+    shortcuts.append(button('在线社区画风', 'soft', () => showRemoteSharedStylePack(restore)));
   }
   start.append(shortcuts);
 
@@ -1348,6 +1349,7 @@ function showPackSources(back = null) {
       label.append(node('strong', '', pack.name), node('small', '', '本机导入 · 画师图包'));
       row.append(label, button('打开', 'soft compact', () => {
         closeScreen();
+        if (state.section !== 'artist' || state.mode !== 'online') switchBrowseView('artist', 'korean');
         selectPack(pack.id);
       }));
       list.append(row);
@@ -1359,12 +1361,13 @@ function showPackSources(back = null) {
   start.append(imported);
 
   if (window.Pocket) {
-    const remote = toolSection('已有图库入口', '远程清单里的图库直接打开；刷新只更新入口，不会改动已导入的图包。');
+    const remote = toolSection('在线图包', '图片按需加载，刷新只更新图包列表。');
+    body.prepend(remote);
     for (const pack of state.galleryPacks) {
       const row = node('div', 'pack-source pack-source-row');
       const label = node('div');
-      label.append(node('strong', '', pack.title), node('small', '', `${sections[pack.section].label} · ${pack.address}`));
-      row.append(label, button('打开', 'soft compact', () => window.showPresetOnlinePack(pack, showPackSources)));
+      label.append(node('strong', '', pack.title), node('small', '', sections[pack.section].label));
+      row.append(label, button('打开', 'soft compact', () => window.showPresetOnlinePack(pack, restore)));
       remote.append(row);
     }
     const refresh = button('刷新入口清单', 'text-button', async () => {
@@ -1374,7 +1377,7 @@ function showPackSources(back = null) {
       const updated = await loadGalleryPacks();
       if (revision !== screenRevision) return;
       if (updated) {
-        showPackSources();
+        restore();
         toast('远程图库入口已刷新');
       } else {
         refresh.disabled = false;
@@ -1384,14 +1387,14 @@ function showPackSources(back = null) {
     });
     remote.append(refresh);
     const shared = toolSection('韩国社区画风 ZIP', '直接读取手机里 NAImakeArtistGroup 的社区画风合集或画风测试包。');
-    shared.append(button('打开社区画风图包', 'soft', () => showSharedStylePack(showPackSources)));
+    shared.append(button('打开社区画风图包', 'soft', () => showSharedStylePack(restore)));
   } else {
     const remote = toolSection('已有图库入口', '远程清单里的图库可直接浏览；入口由应用自动更新。');
     for (const pack of state.galleryPacks) {
       const row = node('div', 'pack-source pack-source-row');
       const label = node('div');
       label.append(node('strong', '', pack.title), node('small', '', `${sections[pack.section].label} · ${pack.address}`));
-      row.append(label, button('打开', 'soft compact', () => window.showPresetOnlinePack(pack, showPackSources)));
+      row.append(label, button('打开', 'soft compact', () => window.showPresetOnlinePack(pack, restore)));
       remote.append(row);
     }
   }
@@ -1424,48 +1427,136 @@ function showPackSources(back = null) {
   cloud.append(field('公开 ZIP 下载地址', address), download);
 }
 
+// Keep only navigation state here. Large catalogs, images and personal data
+// remain shared while a different section is open.
+const browseViews = new Map();
+const lastScope = new Map();
+const artistFilterButton = byId('artist-filter-toggle');
+const wideGrid = window.matchMedia('(min-width: 960px)');
+const mediumGrid = window.matchMedia('(min-width: 560px)');
+function gridSizes() { return wideGrid.matches ? [4, 5, 6] : [2, 3, 4]; }
+function gridPreference() { return wideGrid.matches ? 'pocket-columns-wide' : 'pocket-columns'; }
+function preferredColumns() {
+  const saved = readJsonStorageOr(gridPreference(), 0);
+  return gridSizes().includes(saved) ? saved : wideGrid.matches ? 5 : mediumGrid.matches ? 3 : 2;
+}
+let browseColumns = preferredColumns();
+function artistGridVisible() {
+  return state.section === 'artist' && (state.galleryFocus || views.artist === 'grid') &&
+    !document.documentElement.classList.contains('pocket-window-compact');
+}
+function currentBrowseView() {
+  const { section, mode, model, kind, page, artistSource, artistGroup, artistPostBand,
+    artistShuffle, artistOrder, galleryFocus, galleryColumns, knowledgeTab, characterFilters } = state;
+  return {
+    values: { section, mode, model, kind, page, artistSource, artistGroup, artistPostBand,
+      artistShuffle, artistOrder, galleryFocus, galleryColumns, knowledgeTab, characterFilters: { ...characterFilters } },
+    search: query.value, scroll: main.scrollTop, capacity: resultPageSize(),
+    filtersOpen: artistFilterButton.getAttribute('aria-expanded') === 'true',
+  };
+}
+
+function restoreBrowseView(view) {
+  Object.assign(state, view.values);
+  const resized = view.capacity && view.capacity !== resultPageSize();
+  if (resized) state.page = Math.floor(state.page * view.capacity / resultPageSize());
+  state.tagGalleryReturn = null;
+  query.value = view.search;
+  artistFilterButton.setAttribute('aria-expanded', String(view.filtersOpen));
+  if (isKorean()) ensureKorean();
+  if (state.hasOnline && isRemote()) ensureOnline();
+  render();
+  main.scrollTop = resized ? 0 : view.scroll;
+}
+
+function browseScope(section, mode, artistSource) {
+  return section === 'artist' && mode === 'online' ? artistSource : mode;
+}
+
+function switchBrowseView(section, scope) {
+  const prev = browseScope(state.section, state.mode, state.artistSource);
+  if (state.section === section && prev === scope) return;
+  if (!state.tagGalleryReturn) {
+    browseViews.set(state.section + '/' + prev, currentBrowseView());
+    lastScope.set(state.section, prev);
+  }
+  const saved = browseViews.get(section + '/' + scope);
+  const source = section === 'artist' && scope !== 'personal' ? scope : state.artistSource;
+  restoreBrowseView(saved || {
+    values: {
+      section, mode: scope === 'personal' ? 'personal' : 'online',
+      artistSource: source, model: scope === 'imported' ? 'pack' : 'V5', kind: 'all', page: 0,
+      galleryFocus: false, artistGroup: 'all', artistPostBand: 'all',
+      artistOrder: 'name', artistShuffle: 0, characterFilters: {}, knowledgeTab: 'basic',
+    },
+    search: '', scroll: 0, filtersOpen: false,
+  });
+  if (scope === 'imported' && !state.pack && state.packs.length) selectPack(state.packs[0].id);
+}
+
 function chooseSection(section) {
   if (section === state.section) return;
-  state.section = section;
-  state.mode = 'online';
-  state.kind = 'all';
-  state.model = 'V5';
-  state.galleryFocus = false;
-  state.artistGroup = 'all';
-  state.artistShuffle = 0;
-  state.characterFilters = {};
-  if (section === 'artist') state.artistSource = 'korean';
-  if (state.hasOnline && isRemote()) ensureOnline();
-  resetResults();
+  switchBrowseView(section, lastScope.get(section) || (section === 'artist' ? 'korean' : 'online'));
 }
 
 function chooseMode(mode) {
-  if (mode === state.mode) return;
-  state.mode = mode;
-  state.kind = 'all';
-  state.artistGroup = 'all';
-  state.artistShuffle = 0;
-  state.characterFilters = {};
-  if (isRemote() && state.hasOnline) ensureOnline();
-  resetResults();
+  switchBrowseView(state.section, browseScope(state.section, mode, state.artistSource));
 }
 
 function resetPage() {
   state.page = 0;
+  filterReturnScroll = 0;
   main.scrollTop = 0;
 }
 
 function resultPageSize() {
-  return state.galleryFocus ? state.galleryColumns * 12 : pageSize;
+  if (state.galleryFocus) return state.galleryColumns * 12;
+  if (state.section === 'artist' && views.artist === 'grid' && browseColumns > 2) return browseColumns * 12;
+  return pageSize;
 }
 
-function setGalleryLayout(focus, columns = state.galleryColumns) {
-  const anchor = state.page * resultPageSize();
+// Keep the first visible artist in view, including when the page size changes.
+function changeArtistGrid(focus, columns, save = false) {
+  const bar = byId('list-meta').parentElement;
+  const edge = bar.getBoundingClientRect().bottom;
+  const oldCards = [...results.querySelectorAll('.artist-picture-card')];
+  const first = oldCards[0];
+  const index = Math.max(0, oldCards.findIndex((card) => card.getBoundingClientRect().bottom > edge + 10));
+  const scrolled = first && first.getBoundingClientRect().top < edge - 2;
+  const anchor = state.page * resultPageSize() + index;
   state.galleryFocus = focus;
-  state.galleryColumns = columns;
+  if (focus) state.galleryColumns = columns;
+  else {
+    browseColumns = columns;
+    if (save) writeJsonStorage(gridPreference(), columns);
+  }
   state.page = Math.floor(anchor / resultPageSize());
   main.scrollTop = 0;
+  render();
+  const target = results.querySelectorAll('.artist-picture-card')[anchor % resultPageSize()];
+  if (target && (scrolled || anchor % resultPageSize())) {
+    const top = main.getBoundingClientRect().top + (parseFloat(getComputedStyle(bar).top) || 0)
+      + parseFloat(getComputedStyle(main).paddingTop) + bar.offsetHeight + 2;
+    if (scrolled || target.getBoundingClientRect().bottom > main.getBoundingClientRect().bottom) {
+      main.scrollTop += target.getBoundingClientRect().top - top;
+      const covered = bar.getBoundingClientRect().bottom - target.getBoundingClientRect().top;
+      if (covered > 0) main.scrollTop -= covered + 2;
+    }
+  }
 }
+
+function setGalleryLayout(focus) {
+  changeArtistGrid(focus, focus ? state.galleryColumns : browseColumns);
+}
+
+function fitArtistColumns() {
+  const next = preferredColumns();
+  if (browseColumns === next) return;
+  if (state.section === 'artist' && !state.galleryFocus) changeArtistGrid(false, next);
+  else browseColumns = next;
+}
+wideGrid.addEventListener('change', fitArtistColumns);
+mediumGrid.addEventListener('change', fitArtistColumns);
 
 function resetResults() {
   query.value = '';
@@ -1481,19 +1572,22 @@ function chip(label, selected, click) {
 
 function renderArtistDiscovery() {
   const tools = byId('artist-discovery');
+  const toolsExpanded = Boolean(tools.querySelector('.artist-tools-more')?.open);
+  const panelSections = [byId('filters'), byId('resource-tabs'), byId('view-options')];
+  const sourceBar = byId('artist-sources');
+  const shortcuts = byId('artist-shortcuts');
+  const artist = state.section === 'artist';
+  document.querySelector('.shell').classList.toggle('gallery-focus', artist && state.galleryFocus);
+  sourceBar.replaceChildren();
+  shortcuts.replaceChildren();
+  tools.replaceChildren();
+  sourceBar.hidden = shortcuts.hidden = artistFilterButton.hidden = tools.hidden = !artist;
+  byId('find-by-art').hidden = !artist;
   if (state.section !== 'artist') {
-    tools.hidden = true;
-    tools.replaceChildren();
     return;
   }
   const korean = isKorean();
-  const previousPanel = tools.querySelector('.artist-filter-panel');
-  const wasOpen = previousPanel?.open;
-  const panelSections = [byId('filters'), byId('resource-tabs'), byId('view-options')];
-  tools.hidden = false;
   tools.setAttribute('aria-label', korean ? '名称与作品数筛选' : '按名称开头分类');
-  document.querySelector('.shell').classList.toggle('gallery-focus', state.galleryFocus);
-  tools.replaceChildren();
 
   const pair = /^letter-([A-Z])([A-Z0-9])$/.exec(state.artistGroup);
   const groupLabels = {
@@ -1534,67 +1628,61 @@ function renderArtistDiscovery() {
   });
 
   const applyFilters = (change) => {
-    const scrollTop = main.scrollTop;
+    const scrollTop = panel.hidden ? 0 : main.scrollTop;
+    filterReturnScroll = 0;
     change();
     state.page = 0;
     render();
     main.scrollTop = scrollTop;
   };
 
-  if (state.mode === 'online') {
-    const sourceBar = node('section', 'artist-source-bar');
-    const sourceLabel = node('span', 'artist-source-label', '画师来源');
-    const sourceGroup = node('div', 'artist-source-switch');
-    sourceGroup.setAttribute('role', 'group');
-    sourceGroup.setAttribute('aria-label', '画师来源');
-    const sources = [['korean', '韩国主库'], ['nax', 'NAX 补充']];
-    if (state.packs.length) sources.push(['imported', '已导入']);
-    for (const [id, label] of sources) sourceGroup.append(chip(label, state.artistSource === id, () => {
-      if (state.artistSource === id) return;
-      state.artistSource = id;
-      state.model = id === 'imported' ? 'pack' : 'V5';
-      state.artistShuffle = 0;
-      resetPage();
-      if (id === 'imported') selectPack(state.pack?.id || state.packs[0]?.id);
-      else if (id === 'korean') ensureKorean();
-      else if (state.hasOnline) ensureOnline();
-      render();
-    }));
-    sourceBar.append(sourceLabel, sourceGroup);
-    tools.append(sourceBar);
+  const sourceGroup = node('div', 'artist-source-switch');
+  sourceGroup.setAttribute('role', 'group');
+  sourceGroup.setAttribute('aria-label', '画师来源');
+  const sources = [['korean', '韩国主库'], ['nax', 'NAX']];
+  if (state.packs.length) sources.push(['imported', '已导入']);
+  sources.push(['personal', '我的词库']);
+  const currentSource = browseScope('artist', state.mode, state.artistSource);
+  for (const [id, label] of sources) {
+    sourceGroup.append(chip(label, currentSource === id, () => switchBrowseView('artist', id)));
   }
+  const packs = button('图包', 'pack-shortcut', () => showPackSources());
+  packs.prepend(icon('folder'));
+  packs.setAttribute('aria-label', '浏览其他图包与导入 ZIP');
+  sourceBar.append(sourceGroup, packs);
 
-  const panel = node('details', 'artist-filter-panel');
-  panel.open = wasOpen ?? activeFilters.length > 0;
-  const quick = node('section', 'artist-quick-actions');
-  const quickPrimary = node('div', 'artist-quick-primary');
-  const chainButton = button('画风串', 'primary compact artist-chain-quick-open', () => window.PocketApp.chain.openArtistChainWorkbench());
-  chainButton.setAttribute('aria-label', '画风串');
-  const mixerButton = button('随机画风工坊', 'soft compact artist-mixer-quick-open', () => window.PocketApp.chain.openMixer());
-  mixerButton.setAttribute('aria-label', '打开随机画风工坊');
-  const pageMixerButton = button('本页入池', 'soft compact artist-page-mixer', () => addArtistCardsToMixer(artistPageCards));
-  pageMixerButton.setAttribute('aria-label', '将本页画师加入画风工坊池');
-  quickPrimary.append(
-    chainButton,
-    mixerButton,
-    pageMixerButton,
-    button('其他图包', 'soft compact', () => showPackSources()),
-    button(state.galleryFocus ? '退出图墙' : '全屏看图', 'soft compact', () => {
-      const focus = !state.galleryFocus;
-      if (focus) panel.open = false;
-      setGalleryLayout(focus);
-      render();
-    }),
-  );
-  const quickCopy = button('', 'soft compact artist-chain-quick-copy', window.PocketApp.chain.copyCurrentArtistChain);
-  quick.append(quickPrimary, quickCopy);
-  tools.append(quick);
-  window.PocketApp.chain.refreshArtistChainShortcuts();
-
-  const summary = node('summary', 'artist-filter-summary');
-  summary.append(node('span', '', '筛选与更多'),
-    node('small', '', activeFilters.length ? `${activeFilters.length} 项生效` : '图包、排序、显示'));
-  panel.append(summary);
+  const panel = node('section', 'artist-filter-panel');
+  panel.id = 'artist-filter-panel';
+  panel.hidden = artistFilterButton.getAttribute('aria-expanded') !== 'true';
+  artistFilterButton.querySelector('span').textContent = activeFilters.length ? `筛选 ${activeFilters.length}` : '筛选';
+  const mixer = button('随机工坊', 'browse-action mixer-shortcut', () => window.PocketApp.chain.openMixer());
+  mixer.title = '随机画风工坊';
+  mixer.setAttribute('aria-label', '随机工坊');
+  mixer.prepend(icon('shuffle'));
+  const wallLabel = state.galleryFocus ? '退出图墙' : '图墙';
+  const wall = button(wallLabel, 'browse-action wall-shortcut', () => {
+    artistFilterButton.setAttribute('aria-expanded', 'false');
+    setGalleryLayout(!state.galleryFocus);
+  });
+  wall.setAttribute('aria-label', wallLabel);
+  wall.title = state.galleryFocus ? wallLabel : '全屏图墙';
+  wall.prepend(icon(state.galleryFocus ? 'contract' : 'expand'));
+  if (!state.galleryFocus) shortcuts.append(mixer);
+  if (state.galleryFocus || views.artist === 'grid') {
+    const columnsGroup = node('div', 'quick-columns');
+    columnsGroup.setAttribute('role', 'group');
+    columnsGroup.setAttribute('aria-label', '每行显示的画师数量');
+    const selected = state.galleryFocus ? state.galleryColumns : browseColumns;
+    for (const columns of state.galleryFocus ? [2, 3, 4] : gridSizes()) {
+      const option = chip(`${columns} 列`, selected === columns, () => {
+        if (selected !== columns) changeArtistGrid(state.galleryFocus, columns, true);
+      });
+      option.title = `每行显示 ${columns} 位画师`;
+      columnsGroup.append(option);
+    }
+    shortcuts.append(columnsGroup);
+  }
+  shortcuts.append(wall);
   const filterGrid = node('div', 'artist-filter-grid');
 
   const groups = node('select', 'artist-group');
@@ -1641,7 +1729,7 @@ function renderArtistDiscovery() {
     prefixes.value = pair ? `letter-${pair[1]}${pair[2]}` : `letter-${letter}`;
     prefixes.addEventListener('change', () => changeGroup(prefixes.value));
     const prefixField = node('label', 'artist-filter-field');
-    prefixField.append(node('span', 'artist-filter-label', '双字母'), prefixes);
+    prefixField.append(node('span', 'artist-filter-label', '第二位字母或数字'), prefixes);
     filterGrid.append(prefixField);
   }
   if (korean) {
@@ -1677,9 +1765,9 @@ function renderArtistDiscovery() {
       }),
     );
     const sortField = node('div', 'artist-filter-field artist-filter-field-wide');
-    sortField.append(node('span', 'artist-filter-label', '排序'), sortControls);
+    sortField.append(sortControls);
     filterGrid.append(sortField);
-    const note = node('p', 'artist-filter-note muted', '原库作品数供热度参考，可和名称分类、搜索一起筛选。');
+    const note = node('p', 'artist-filter-note muted', '作品数来自原库，可与名称、搜索词一起筛选。');
     note.id = 'artist-post-band-note';
     filterGrid.append(note);
   }
@@ -1688,24 +1776,15 @@ function renderArtistDiscovery() {
   const draw = button('随机发现', 'soft compact', openArtistDrawScreen);
   draw.disabled = !artistDrawSourceReady();
   draw.title = draw.disabled ? '当前画师来源加载完成后可用' : '从选定的画师池发现最多十位画师';
-  utilities.append(draw, button('换一批', 'soft compact', () => {
+  utilities.append(draw, button('本页加入随机池', 'soft compact', () => addArtistCardsToMixer(artistPageCards)),
+    button('换一批', 'soft compact', () => {
     state.artistShuffle = (Math.random() * 0xffffffff >>> 0) || 1;
     applyFilters(() => {});
   }));
   if (!state.galleryFocus) utilities.append(button('外站找图', 'soft compact', () => showTagGalleries(query.value)));
-  if (state.galleryFocus) {
-    const columnsGroup = node('div', 'artist-gallery-columns');
-    columnsGroup.setAttribute('aria-label', '图墙列数');
-    for (const columns of [2, 3, 4]) {
-      columnsGroup.append(chip(`${columns} 列`, state.galleryColumns === columns, () => {
-        if (state.galleryColumns === columns) return;
-        setGalleryLayout(true, columns);
-        render();
-      }));
-    }
-    tools.append(columnsGroup);
-  }
-  filterGrid.append(utilities);
+  const more = node('details', 'artist-tools-more');
+  more.open = toolsExpanded;
+  more.append(node('summary', '', '随机选画师、外站与图包管理'), utilities);
   if (state.artistShuffle) {
     filterGrid.append(button('恢复名称排序', 'text-button artist-filter-restore', () => {
       applyFilters(() => { state.artistShuffle = 0; });
@@ -1713,14 +1792,18 @@ function renderArtistDiscovery() {
   }
   for (const group of panelSections) {
     group.classList.add('artist-panel-section');
-    filterGrid.append(group);
+    if (group.id === 'resource-tabs') more.append(group);
+    else filterGrid.append(group);
   }
+  const finish = button('查看结果', 'primary compact filter-confirm', () => artistFilterButton.click());
+  finish.id = 'artist-filter-finish';
+  filterGrid.append(finish);
   if (state.mode === 'online') {
     const resourceActions = node('div', 'artist-panel-section artist-resource-actions');
     resourceActions.id = 'artist-resource-actions';
-    filterGrid.append(resourceActions);
+    more.append(resourceActions);
   }
-  panel.append(filterGrid);
+  panel.append(filterGrid, more);
   tools.append(panel);
 
   if (activeFilters.length) {
@@ -1774,10 +1857,10 @@ function render() {
   main.classList.toggle('artist-browser', artistBrowser);
   document.querySelector('.shell').classList.toggle('artist-mode', artistBrowser);
   if (!artistBrowser) {
-    const listMeta = byId('list-meta');
+    const browseLine = byId('list-meta').parentElement;
     for (const id of ['resource-tabs', 'filters', 'view-options']) {
       const group = byId(id);
-      if (group.parentNode !== main) main.insertBefore(group, listMeta);
+      if (group.parentNode !== main) main.insertBefore(group, browseLine);
       group.classList.remove('artist-panel-section');
     }
   }
@@ -1788,7 +1871,7 @@ function render() {
   byId('online').setAttribute('aria-pressed', String(state.mode === 'online'));
   byId('online').textContent = state.section === 'knowledge' ? '知识与资源' : '在线资源';
   query.placeholder = state.section === 'knowledge' ? '搜动作、标题或提示词'
-    : state.section === 'character' ? '搜角色、作品或服装' : `搜索${current.type}`;
+    : state.section === 'character' ? '搜角色、作品或服装' : '搜索画师名或标签';
   document.querySelectorAll('#nav button').forEach((el) => {
     if (el.dataset.section === state.section) el.setAttribute('aria-current', 'page');
     else el.removeAttribute('aria-current');
@@ -1894,7 +1977,9 @@ function render() {
   viewOptions.replaceChildren(node('span', '', '显示'));
   for (const [value, label] of [['grid', artistBrowser ? '图片' : '双列看图'], ['list', '图文列表'], ['compact', '紧凑文字']]) {
     viewOptions.append(chip(label, views[state.section] === value, () => {
+      const anchor = state.page * resultPageSize();
       views[state.section] = value;
+      state.page = Math.floor(anchor / resultPageSize());
       writeJsonStorage('pocket-views', views);
       render();
     }));
@@ -1944,7 +2029,7 @@ function thumbnail(card, grid, eager = false, compact = false) {
 function artistPictureTitleParts(title) {
   const value = String(title ?? '').normalize('NFKC').trim();
   const match = /^(.*?)\s*[\(（]([^()（）]+)[\)）]\s*$/.exec(value);
-  return match && match[1].trim()
+  return match && /[\p{L}\p{N}]/u.test(match[1])
     ? { title: match[1].trim(), subtitle: match[2].trim() }
     : { title: value, subtitle: '' };
 }
@@ -1969,9 +2054,16 @@ function row(card, options = {}) {
   if (artistPicture) {
     const displayTitle = artistPictureTitleParts(card.title);
     const fact = Number.isSafeInteger(card.postCount) ? `${number.format(card.postCount)} 作品` : card.source || card.model;
-    text.append(node('span', 'row-title', displayTitle.title));
-    const subtitle = [displayTitle.subtitle ? `（${displayTitle.subtitle}）` : '', fact].filter(Boolean).join(' · ');
-    if (subtitle) text.append(node('span', 'artist-card-meta', subtitle));
+    const artistTitle = node('span', 'row-title', displayTitle.title);
+    artistTitle.title = card.title;
+    if (displayTitle.title.length > 10) artistTitle.classList.add('long-name');
+    if (displayTitle.subtitle) artistTitle.append(node('small', '', ` (${displayTitle.subtitle})`));
+    text.append(artistTitle);
+    if (fact) {
+      const info = node('span', 'artist-card-meta', fact);
+      if (Number.isSafeInteger(card.postCount)) info.prepend(icon('stack'));
+      text.append(info);
+    }
   } else {
     text.append(node('span', 'row-title', card.title), node('span', 'row-caption', caption.filter(Boolean).join(' · ')));
   }
@@ -2020,14 +2112,9 @@ function row(card, options = {}) {
       }
     }
   }
-  if ((artistPicture || artistTicket) && card.prompt && !state.galleryFocus) {
-    const mix = button('+ 画风串', 'soft compact artist-ticket-mix', () => {
-      window.PocketApp.chain.openArtistChainWorkbench({
-        defaultModel: artistModelSeries(card.model) || null, initialArtists: [card],
-      });
-    });
-    mix.setAttribute('aria-label', `将 ${card.title} 加入画风串`);
-    item.append(mix);
+  if ((artistPicture || artistTicket) && card.prompt) {
+    const mix = window.PocketApp.chain.chainCardControl(card);
+    if (mix) item.append(mix);
   }
   return item;
 }
@@ -2036,6 +2123,7 @@ function renderList() {
   previews.disconnect();
   artistPageCards = [];
   const meta = byId('list-meta');
+  window.PocketApp.chain.refreshArtistChainShortcuts({ browsing: true });
   meta.replaceChildren();
   const resourceActions = byId('artist-resource-actions');
   resourceActions?.replaceChildren();
@@ -2067,7 +2155,7 @@ function renderList() {
     check.disabled = state.koreanChecking;
     (resourceActions || meta).append(check);
     if (!state.korean) {
-      empty(state.koreanError ? '主库目录读取失败' : '正在打开韩国主库', '可在「筛选与更多」里切换图包。', ...(state.koreanError ? [button('重试', 'soft', () => { ensureKorean(); renderList(); })] : []));
+      empty(state.koreanError ? '主库目录读取失败' : '正在打开韩国主库', '可在「筛选」里切换图包。', ...(state.koreanError ? [button('重试', 'soft', () => { ensureKorean(); renderList(); })] : []));
       return;
     }
   }
@@ -2143,7 +2231,9 @@ function renderList() {
   });
   if (state.section === 'artist' && state.artistShuffle) shuffleArtists(matching, state.artistShuffle);
   else if (korean && state.artistOrder === 'posts') matching.sort((a, b) => (b.postCount ?? -1) - (a.postCount ?? -1));
-  meta.prepend(node('span', '', `${number.format(matching.length)} 条`));
+  meta.prepend(node('span', 'result-count', `${number.format(matching.length)} ${state.section === 'artist' ? '位' : '条'}`));
+  const finish = byId('artist-filter-finish');
+  if (finish) finish.textContent = matching.length ? `查看 ${number.format(matching.length)} 位画师` : '查看结果 · 暂无匹配';
   if (!matching.length) {
     state.page = 0;
     if (terms.length || state.artistGroup !== 'all' || postBand !== 'all' || (knowledge && state.kind !== 'all') ||
@@ -2178,16 +2268,39 @@ function renderList() {
     main.scrollTop = 0;
   }
   if (pages > 1 && state.section !== 'artist') results.append(pageJump(state.page, pages, move));
+  if (pages > 1 && state.section === 'artist') {
+    const jump = pageJump(state.page, pages, move);
+    jump.id = 'quick-page-jump';
+    jump.hidden = true;
+    const toggle = button(`${state.page + 1} / ${pages} ▾`, 'jump-toggle', () => {
+      jump.hidden = !jump.hidden;
+      toggle.setAttribute('aria-expanded', String(!jump.hidden));
+      if (!jump.hidden) {
+        const input = jump.querySelector('input');
+        input.focus();
+        input.select();
+      }
+    });
+    toggle.setAttribute('aria-label', `跳转页码，当前第 ${state.page + 1} 页，共 ${pages} 页`);
+    toggle.setAttribute('aria-controls', jump.id);
+    toggle.setAttribute('aria-expanded', 'false');
+    meta.append(toggle);
+    results.append(jump);
+  }
   const windowCompact = document.documentElement.classList.contains('pocket-window-compact');
   const list = node('div', windowCompact ? 'list window-compact-results'
-    : state.galleryFocus ? `gallery gallery-${state.galleryColumns} dense-gallery`
     : views[state.section] === 'grid' ? 'gallery' : 'list');
+  if (artistGridVisible()) {
+    const columns = state.galleryFocus ? state.galleryColumns : browseColumns;
+    list.className = `gallery gallery-${columns}${(state.galleryFocus || columns > 2) && columns <= 4 ? ' dense-gallery' : ''}`;
+  }
   const visibleCards = matching.slice(start, start + capacity);
   if (state.section === 'artist') artistPageCards = visibleCards;
   list.append(...visibleCards.map((card, index) => row(card, windowCompact
     ? { view: 'list', grid: false, eager: index < 4 }
     : { eager: index < 8 })));
   results.append(list);
+  if (state.section === 'artist' && !byId('artist-dock').hidden) window.PocketApp.chain.refreshPickThumbnails();
   if (pages > 1) results.append(pageSteps(state.page, pages, move));
   if (pages > 1 && state.section === 'artist') results.append(pageJump(state.page, pages, move));
   if (remote) {
@@ -2205,11 +2318,13 @@ let screenBack = null;
 let screenRevision = 0;
 
 function openScreen(title, back = null, wide = false) {
+  if (!byId('quick-weights').hidden) window.PocketApp.chain.toggleQuickWeights(false);
   screenRevision++;
   screenBack = back;
   document.querySelector('.screen-inner')?.classList.remove('artist-chain-open');
   screen.classList.remove('artist-chain-screen');
   screen.classList.remove('artist-mixer-screen');
+  screen.classList.remove('finding-artists');
   screen.classList.remove('theme-open');
   screen.classList.remove('codex-open');
   screen.classList.toggle('detail-wide', wide);
@@ -2222,6 +2337,7 @@ function openScreen(title, back = null, wide = false) {
 
 function closeScreen() {
   screenRevision++;
+  screen.classList.remove('finding-artists');
   screenBack = null;
   screen.classList.remove('codex-open');
   screen.close();
@@ -2235,8 +2351,8 @@ function goBack() {
   else closeScreen();
 }
 
-function showThemePicker() {
-  openScreen('选择配色');
+function showThemePicker(back = null) {
+  openScreen('选择配色', back);
   screen.classList.add('theme-open');
   const palette = node('div', 'theme-palette');
   palette.setAttribute('role', 'group');
@@ -2386,6 +2502,10 @@ function showCard(card, photoIndex = 0, back = null) {
   }
   if (Number.isSafeInteger(card.postCount)) body.append(node('p', 'resource-note', `原库作品记录 ${number.format(card.postCount)} 条 · bequiet 的统计`));
   showPhotos(card, photoIndex, back);
+  if (card.section === 'artist' && (card.id?.startsWith('korean:') || card.from?.startsWith('korean:'))) {
+    body.append(button('用这张图找相似画师', 'soft compact', () =>
+      PocketApp.discovery.open(card, () => showCard(card, photoIndex, back))));
+  }
   if (card.prompt) body.append(node('div', 'prompt', card.prompt));
   appendTagGalleryActions(body, card, back, photoIndex);
   if (card.note) {
@@ -3023,23 +3143,18 @@ function showWindowsUpdate(version, controls, result) {
   }).catch(() => { version.textContent = 'Windows 便携版'; });
 }
 
-function showDesktopGallery() {
-  openScreen('图库');
-  const tools = node('div', 'tool-actions');
-  tools.append(button('本机图库', 'primary', () => showGallery()),
-    button('其他图包', 'soft', () => showPackSources(showDesktopGallery)),
-    button('选择原图', 'soft', readImagePrompts),
-    button('Danbooru 图库', 'soft', () => showTagGalleries('', showDesktopGallery, 'danbooru')));
-  body.append(tools);
-}
-
 function showTools(initialUpdate) {
   openScreen('设置与工具');
   const returnToTools = () => showTools(initialUpdate);
+  const shortcuts = node('div', 'tool-actions');
+  shortcuts.append(button('界面配色', 'soft', () => showThemePicker(returnToTools)),
+    button('粘贴提示词', 'soft', () => showCodexPromptPaste(returnToTools)),
+    button('图包管理', 'soft', () => showPackSources(returnToTools)));
+  body.append(shortcuts);
   const image = toolSection('导入原图生成信息', desktopApp
     ? '选择 PNG、WebP 或 JPEG 原图，在电脑上查看和复制图片中保存的生成参数。'
     : '选择 NovelAI 保存的 PNG 或 WebP 原图，逐项复制提示词和生成参数。也可保存小预览和生成信息到图库。');
-  image.append(button('选择原图', 'primary', readImagePrompts));
+  image.append(button('选择原图', 'primary', () => readImagePrompts(returnToTools)));
   const codex = toolSection('法典图鉴',
     '在 App 内查看作者原站；复制提示词后可用下方入口粘贴，继续识别画师、TAG、收藏和画风串。');
   const codexActions = node('div', 'tool-actions');
@@ -3211,21 +3326,49 @@ function showTools(initialUpdate) {
   }
 }
 
-byId('tools').addEventListener('click', showTools);
-byId('gallery').addEventListener('click', () => {
-  if (desktopApp) showDesktopGallery();
-  else showGallery();
+byId('tools').addEventListener('click', () => showTools());
+byId('read-original').addEventListener('click', () => readImagePrompts());
+byId('paste-prompt').addEventListener('click', () => showCodexPromptPaste());
+byId('gallery').addEventListener('click', () => showGallery(galleryPage, galleryScroll));
+byId('chain-nav').addEventListener('click', () => window.PocketApp.chain.openArtistChainWorkbench());
+let filterReturnScroll = 0;
+artistFilterButton.addEventListener('click', () => {
+  const panel = byId('artist-filter-panel');
+  if (!panel) return;
+  if (panel.hidden) {
+    filterReturnScroll = main.scrollTop;
+    main.scrollTop = 0;
+  }
+  panel.hidden = !panel.hidden;
+  artistFilterButton.setAttribute('aria-expanded', String(!panel.hidden));
+  if (panel.hidden) main.scrollTop = filterReturnScroll;
 });
 byId('add').addEventListener('click', () => showEditor());
-byId('theme-trigger').addEventListener('click', showThemePicker);
+byId('theme-trigger').addEventListener('click', () => showThemePicker());
+byId('artist-quick-toggle').addEventListener('click', () => window.PocketApp.chain.toggleQuickWeights());
 byId('artist-dock-open').addEventListener('click', () => window.PocketApp.chain.openArtistChainWorkbench());
 byId('artist-dock-copy').addEventListener('click', window.PocketApp.chain.copyCurrentArtistChain);
 byId('close').addEventListener('click', goBack);
+byId('find-by-art').addEventListener('click', () => PocketApp.discovery.open());
 byId('personal').addEventListener('click', () => chooseMode('personal'));
 byId('online').addEventListener('click', () => chooseMode('online'));
 byId('nav').addEventListener('click', (event) => {
   const tab = event.target.closest('button[data-section]');
-  if (tab) chooseSection(tab.dataset.section);
+  if (tab?.dataset.section === state.section) main.scrollTop = 0;
+  else if (tab) chooseSection(tab.dataset.section);
+});
+document.addEventListener('keydown', (event) => {
+  if (screen.open || event.isComposing || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return;
+  if (event.key === 'Escape' && !byId('quick-weights').hidden) {
+    event.preventDefault();
+    window.PocketApp.chain.toggleQuickWeights(false);
+    byId('artist-quick-toggle').focus({ preventScroll: true });
+  } else if (event.key === '/' && !event.target.closest('input,textarea,select,[contenteditable]')) {
+    event.preventDefault();
+    if (query.getBoundingClientRect().top < main.getBoundingClientRect().top) main.scrollTop = 0;
+    query.focus();
+    query.select();
+  }
 });
 const renderQueryList = debounce(renderList, 80);
 query.addEventListener('input', () => {
@@ -3238,7 +3381,12 @@ screen.addEventListener('click', (event) => {
 });
 window.PocketBack = () => {
   if (screen.open) { goBack(); return true; }
-  if (state.galleryFocus) { setGalleryLayout(false); render(); return true; }
+  if (!byId('quick-weights').hidden) { window.PocketApp.chain.toggleQuickWeights(false); return true; }
+  if (state.section === 'artist' && artistFilterButton.getAttribute('aria-expanded') === 'true') {
+    artistFilterButton.click();
+    return true;
+  }
+  if (state.galleryFocus) { setGalleryLayout(false); return true; }
   if (state.mode === 'online') { chooseMode('personal'); return true; }
   return false;
 };

@@ -47,12 +47,18 @@ $packagedCoreStatePath = Join-Path $web 'core-state.js'
 $packagedCoreState = [IO.File]::ReadAllText($packagedCoreStatePath)
 $indexPath = Join-Path $web 'index.html'
 $packagedIndex = [IO.File]::ReadAllText($indexPath)
-foreach ($script in @('fanwork-atlas-store.js', 'fanwork-atlas.js')) {
+foreach ($script in @('fanwork-atlas-store.js', 'fanwork-atlas.js', 'artist-similarity.js', 'artist-discovery.js')) {
     $source = Join-Path (Join-Path $project 'web') $script
     $packagedCoreState += [Environment]::NewLine + [IO.File]::ReadAllText($source)
     $scriptTag = '  <script src="./' + $script + '" defer></script>'
     $packagedIndex = [regex]::Replace($packagedIndex, [regex]::Escape($scriptTag) + '\r?\n', '')
 }
+# Older updaters enforce an exact ZIP allowlist. Keep the separate source assets in existing bundle entries.
+$packagedIndex = $packagedIndex.Replace('  <link rel="stylesheet" href="./artist-discovery.css">', '')
+$baseStyles = Join-Path $web 'style.css'
+[IO.File]::AppendAllText($baseStyles, [Environment]::NewLine + [IO.File]::ReadAllText((Join-Path $project 'web/artist-discovery.css')))
+$vision = [IO.File]::ReadAllText((Join-Path $project 'web/artist-vision.json'))
+$packagedCoreState += [Environment]::NewLine + 'window.PocketApp.artistVision = ' + $vision + ';'
 [IO.File]::WriteAllText($indexPath, $packagedIndex)
 $injection = [Environment]::NewLine + "window.PocketApp.visualTagsDefault = '" +
     $visualTagsDefault + "';" + [Environment]::NewLine

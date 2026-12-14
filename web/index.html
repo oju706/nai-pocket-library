@@ -11,12 +11,15 @@
   <link rel="stylesheet" href="./gallery.css">
   <link rel="stylesheet" href="./tag-gallery.css">
   <link rel="stylesheet" href="./online-pack.css">
+  <link rel="stylesheet" href="./artist-discovery.css">
   <script src="./sources.js" defer></script>
   <script src="./core-state.js" defer></script>
   <script src="./fanwork-atlas-store.js" defer></script>
   <script src="./fanwork-atlas.js" defer></script>
   <script src="./chain-workbench.js" defer></script>
   <script src="./image-parser.js" defer></script>
+  <script src="./artist-similarity.js" defer></script>
+  <script src="./artist-discovery.js" defer></script>
   <script src="./app.js" defer></script>
   <script src="./gallery.js" defer></script>
   <script src="./tag-gallery.js" defer></script>
@@ -26,6 +29,18 @@
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="i-mark" viewBox="0 0 24 24"><path d="M12 2.8l1.9 6.3 6.3 1.9-6.3 2-1.9 6.2-2-6.2-6.2-2 6.2-1.9L12 2.8zM19.5 14.5l.8 2.7 2.7.8-2.7.8-.8 2.7-.8-2.7L16 18l2.7-.8z"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.5C10 19 3 14 3 8.9 3 3.5 9.2 2.1 12 6.6 14.8 2.1 21 3.5 21 8.9c0 5.1-7 10.1-9 11.6Z"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+    <symbol id="i-contract" viewBox="0 0 24 24"><path d="M9 4v5H4m16 0h-5V4M4 15h5v5m6 0v-5h5"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m5 15 7-7 7 7"/></symbol>
+    <symbol id="i-stack" viewBox="0 0 24 24"><rect x="6.5" y="3.5" width="14.5" height="14" rx="3"/><path d="M3 7v10a4 4 0 0 0 4 4h10m-10-7 4-4 3 3 2-2 4 4"/><circle cx="16" cy="7.5" r=".8"/></symbol>
+    <symbol id="i-chain" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></symbol>
+    <symbol id="i-paste" viewBox="0 0 24 24"><rect x="8" y="2.5" width="8" height="5" rx="2"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 12h8m-8 4h5"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 24 24"><path stroke-width="3.5" d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3 6h2c5 0 9 12 14 12h2m-3-3 3 3-3 3M3 18h2c2 0 3-1 4.5-3M14 9c1.5-2 3-3 5-3h2m-3-3 3 3-3 3"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="5.8"/><path d="m15 15 4.5 4.5"/></symbol>
     <symbol id="i-character" viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="3.2"/><path d="M4.8 20v-1.5a7.2 7.2 0 0 1 14.4 0V20z"/></symbol>
     <symbol id="i-artist" viewBox="0 0 24 24"><path d="M20 10.2c0-3.8-3.5-6.8-8-6.8a8.6 8.6 0 0 0-8.5 8.5 8.3 8.3 0 0 0 8.1 8.7c2 0 2.6-1.4 2.1-2.8-.5-1.5.4-2.6 2-2.6 2.8 0 4.3-2.1 4.3-5z"/><path d="M7.8 11h.1m2.6-3h.1m3.9 0h.1m2.5 2.7h.1"/></symbol>
@@ -41,8 +56,11 @@
     <header class="topbar">
       <div class="brand"><span class="brand-mark"><svg><use href="#i-mark"/></svg></span><span>NAI 口袋词库</span></div>
       <div class="top-actions">
+        <button id="read-original" class="header-action" type="button" aria-label="读取原图提示词"><svg><use href="#i-image"/></svg><span>读图<span class="rail-label">提词</span></span></button>
+        <button id="paste-prompt" class="header-action" type="button" aria-label="粘贴提示词"><svg><use href="#i-paste"/></svg><span>粘贴<span class="rail-label">提示词</span></span></button>
         <button id="theme-trigger" class="theme-picker" type="button" aria-label="选择界面配色" aria-haspopup="dialog">原版蓝灰</button>
-        <button id="tools" class="soft compact" type="button">工具</button><button id="add" class="primary compact" type="button"><svg><use href="#i-plus"/></svg>新增</button>
+        <button id="add" class="header-action" type="button" aria-label="新增条目" title="新增条目"><svg><use href="#i-plus"/></svg><span>新增<span class="rail-label">条目</span></span></button>
+        <button id="tools" class="header-action" type="button" aria-label="设置与工具" title="设置与工具"><svg><use href="#i-dots"/></svg><span><span class="rail-label">设置与</span>工具</span></button>
       </div>
     </header>
     <main id="main">
@@ -56,28 +74,41 @@
         <button id="personal" type="button">我的词库</button>
         <button id="online" type="button">在线资源</button>
       </div>
-      <label class="search">
-        <svg><use href="#i-search"/></svg>
-        <input id="query" type="search" inputmode="search" autocomplete="off" aria-label="搜索条目">
-      </label>
+      <div id="artist-sources" class="artist-source-bar" hidden></div>
+      <div class="search-line">
+        <label class="search">
+          <svg><use href="#i-search"/></svg>
+          <input id="query" type="search" inputmode="search" autocomplete="off" aria-label="搜索条目">
+        </label>
+        <button type="button" id="artist-filter-toggle" class="soft compact" aria-expanded="false" aria-controls="artist-filter-panel" hidden><svg><use href="#i-sliders"/></svg><span>筛选</span></button>
+        <button id="find-by-art" class="soft compact" type="button" hidden><svg><use href="#i-image"/></svg>看图找画师</button>
+      </div>
       <div id="artist-discovery" class="artist-discovery" aria-label="画师快捷入口与筛选" hidden></div>
       <div id="resource-tabs" class="filters" aria-label="知识资源范围"></div>
       <div id="filters" class="filters" aria-label="分类筛选"></div>
       <div id="view-options" class="view-options" aria-label="显示方式"></div>
-      <div id="list-meta" class="list-meta" aria-live="polite"></div>
+      <div class="browse-line">
+        <div id="list-meta" class="list-meta" aria-live="polite"></div>
+        <div id="artist-shortcuts" hidden></div>
+      </div>
       <div id="results"></div>
     </main>
     <footer>
-      <div class="artist-dock" aria-label="画风串快捷操作">
-        <span id="artist-dock-status" class="artist-dock-status"></span>
-        <button id="artist-dock-open" class="soft compact" type="button">画风串</button>
-        <button id="artist-dock-copy" class="primary compact" type="button">复制串</button>
+      <div class="artist-dock" id="artist-dock" aria-label="画风串快捷操作" hidden>
+        <div id="quick-weights" class="quick-weights" role="group" aria-label="快速调整画师权重" hidden></div>
+        <button id="artist-quick-toggle" type="button" aria-expanded="false" aria-controls="quick-weights">
+          <span id="pick-thumbs" aria-hidden="true"></span>
+          <span class="pick-summary"><span id="artist-dock-status" aria-live="polite"></span><span class="dock-edit"><span class="dock-label">快调权重</span><svg><use href="#i-up"/></svg></span></span>
+        </button>
+        <button id="artist-dock-open" type="button">工作台</button>
+        <button id="artist-dock-copy" class="primary compact" type="button"><svg><use href="#i-copy"/></svg>复制画风串</button>
       </div>
       <nav id="nav" class="nav" aria-label="词库分类">
-        <button type="button" data-section="character"><svg><use href="#i-character"/></svg>同人角色</button>
         <button type="button" data-section="artist"><svg><use href="#i-artist"/></svg>画师</button>
-        <button type="button" data-section="knowledge"><svg><use href="#i-book"/></svg>画面提示词知识</button>
+        <button type="button" data-section="character" aria-label="同人角色"><svg><use href="#i-character"/></svg>角色</button>
         <button type="button" id="gallery"><svg><use href="#i-image"/></svg>图库</button>
+        <button type="button" data-section="knowledge" aria-label="画面提示词知识"><svg><use href="#i-book"/></svg>标签</button>
+        <button type="button" id="chain-nav"><svg><use href="#i-chain"/></svg>画风串<span id="chain-badge" hidden></span></button>
       </nav>
     </footer>
   </div>

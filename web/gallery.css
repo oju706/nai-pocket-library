@@ -1,3 +1,14 @@
+.gallery-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-bottom: 20px;
+}
+.gallery-shortcuts .compact { padding: 8px 3px; gap: 6px; font-size: 13px; }
+.gallery-shortcuts svg { width: 17px; height: 17px; }
+@media (max-width: 370px) {
+  .gallery-shortcuts .compact { flex-direction: column; gap: 4px; font-size: 12px; }
+}
 .nai-gallery-heading,
 .nai-gallery-detail-heading {
   display: grid;

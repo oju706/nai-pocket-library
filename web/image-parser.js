@@ -3,7 +3,8 @@
 // NovelAI image metadata, prompt parsing, artist matching, and reference-tag UI.
 let webImagePromptSequence = 0;
 
-async function readImagePrompts() {
+async function readImagePrompts(back = null) {
+  if (typeof back !== 'function') back = null;
   const revision = screenRevision;
   const sequence = ++webImagePromptSequence;
   if (!window.Pocket) {
@@ -13,7 +14,7 @@ async function readImagePrompts() {
       const data = await readLocalNovelAiImage(file);
       if (sequence !== webImagePromptSequence || revision !== screenRevision) return;
       if (desktopApp) data.galleryName = file.name;
-      showPromptImport(data);
+      showPromptImport(data, { back });
     } catch (error) {
       if (sequence === webImagePromptSequence && revision === screenRevision) {
         toast(error?.message || '读取原图失败。');
@@ -24,7 +25,7 @@ async function readImagePrompts() {
   try {
     const data = await native('readImagePrompts');
     if (!data || revision !== screenRevision) return;
-    showPromptImport(data);
+    showPromptImport(data, { back });
   } catch (error) { toast(error.message || '读取原图失败。'); }
 }
 
@@ -1863,12 +1864,12 @@ async function promptFavoriteCover(preview, galleryItem, sampleImage) {
 }
 
 function showPromptPaste(initial = null, { back = null, promptScroll = 0 } = {}) {
-  openScreen('使用已复制的提示词', back);
+  openScreen('粘贴提示词', back);
   const restoredScroll = Number.isFinite(promptScroll) ? Math.max(0, promptScroll) : 0;
   const positive = textInput('textarea', initial?.positive, '粘贴正向提示词', 16000);
   const negative = textInput('textarea', initial?.negative, '可选：粘贴负向提示词', 16000);
   const status = node('p', 'resource-note codex-paste-status',
-    '从法典复制提示词后，粘贴到对应的输入框。');
+    '可分别粘贴正向和负向提示词，识别画师与标签。');
   status.setAttribute('aria-live', 'polite');
   const revision = screenRevision;
   function pasteButton(target, channel) {
@@ -1904,7 +1905,7 @@ function showPromptPaste(initial = null, { back = null, promptScroll = 0 } = {})
   form.append(field('正向提示词', positive), pasteButton(positive, '正向'),
     field('负向提示词（可选）', negative), pasteButton(negative, '负向'), status);
   body.append(form);
-  actions.append(button('识别并联动已有功能', 'primary', () => {
+  actions.append(button('识别画师与标签', 'primary', () => {
     if (!positive.value.trim() && !negative.value.trim()) {
       status.textContent = '请先粘贴正向或负向提示词。';
       positive.focus();
@@ -1918,8 +1919,8 @@ function showPromptPaste(initial = null, { back = null, promptScroll = 0 } = {})
     showPromptImport({
       found: true,
       pasted: true,
-      pastedSource: '法典图鉴 · 手动粘贴',
-      metadataType: '法典图鉴 · 手动粘贴',
+      pastedSource: '手动粘贴',
+      metadataType: '手动粘贴',
       prompt: stateForReturn.positive,
       negativePrompt: stateForReturn.negative,
       characters: [],

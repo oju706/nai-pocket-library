@@ -160,6 +160,11 @@ public final class MainActivity extends Activity {
         try {
             if ("/index.html".equals(path)) return response("text/html", getAssets().open("index.html"), false);
             if ("/style.css".equals(path)) return response("text/css", getAssets().open("style.css"), false);
+            if ("/artist-discovery.css".equals(path)) return response("text/css", getAssets().open("artist-discovery.css"), false);
+            if ("/artist-vision.json".equals(path)) return response("application/json", getAssets().open("artist-vision.json"), false);
+            if ("/artist-discovery.js".equals(path) || "/artist-similarity.js".equals(path)) {
+                return response("text/javascript", getAssets().open(path.substring(1)), false);
+            }
             if ("/core-state.js".equals(path)) return response("text/javascript", getAssets().open("core-state.js"), false);
             if ("/fanwork-atlas-store.js".equals(path) || "/fanwork-atlas.js".equals(path)) {
                 return response("text/javascript", getAssets().open(path.substring(1)), false);

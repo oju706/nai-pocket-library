@@ -18,6 +18,8 @@ const state = {
 // Theme preference and the small storage utilities shared by feature modules.
 const themeStorageKey = 'pocket-theme-v1';
 const themeChoices = new Map([
+  ['studio-dark', { name: '珊瑚夜色', paper: '#141417' }],
+  ['studio-light', { name: '珊瑚白昼', paper: '#f8f7f6' }],
   ['original', { name: '原版蓝灰', paper: '#f1f3f5' }],
   ['blush', { name: '心动粉蓝', paper: '#fdf8fa' }],
   ['amber', { name: '暖阳薄荷', paper: '#fefcf5' }],
@@ -34,7 +36,7 @@ const themeChoices = new Map([
 function readSavedTheme() {
   try {
     const saved = localStorage.getItem(themeStorageKey);
-    return themeChoices.has(saved) ? saved : 'original';
+    return themeChoices.has(saved) ? saved : 'studio-dark';
   } catch {
     return 'original';
   }
@@ -44,6 +46,9 @@ function applyTheme(value, { persist = false } = {}) {
   const theme = themeChoices.has(value) ? value : 'original';
   const { name, paper } = themeChoices.get(theme);
   document.documentElement.dataset.theme = theme;
+  const studio = theme.startsWith('studio-');
+  document.documentElement.classList.toggle('studio', studio);
+  document.documentElement.classList.toggle('ticket-theme', !studio && theme !== 'original');
   const picker = document.getElementById('theme-trigger');
   if (picker) picker.textContent = name;
   const themeColor = document.querySelector('meta[name="theme-color"]');

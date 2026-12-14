@@ -187,8 +187,9 @@ function galleryThumbnail(item, session, open = null) {
 function galleryEmptyState() {
   const empty = node('div', 'nai-gallery-empty');
   empty.append(
-    node('h2', '', '还没有保存原图'),
-    node('p', '', '导入后，本机图库会保留小预览。查看过的生成信息也可在本机保存。'),
+    icon('image'),
+    node('h2', '', '还没有收藏图片'),
+    node('p', '', '导入后保留小预览和可读取的参数。请另行保管原图。'),
   );
   return empty;
 }
@@ -452,12 +453,8 @@ async function appendGalleryFolders(target, session, revision) {
 }
 
 function galleryListActions(session) {
-  const trigger = button('导入原图', 'primary', () => galleryImport(session, trigger));
-  actions.replaceChildren(button('外站找图', 'soft', () => {
-    const page = galleryPage;
-    const scroll = body.scrollTop;
-    showTagGalleries('', () => showGallery(page, scroll));
-  }), trigger);
+  const trigger = button('导入图片', 'primary', () => galleryImport(session, trigger));
+  actions.replaceChildren(trigger);
   if (galleryUsesDesktop()) {
     const folder = button('选择图片文件夹', 'soft', () => chooseGalleryFolder(session, folder));
     actions.append(folder);
@@ -465,13 +462,28 @@ function galleryListActions(session) {
 }
 
 async function galleryLoad(session, requestedPage, requestedScroll) {
-  openScreen('原图图库', galleryUsesDesktop() ? showDesktopGallery : null);
+  openScreen('图库', closeScreen, true);
   const revision = screenRevision;
+  const remember = () => {
+    galleryScroll = body.scrollTop;
+    const page = galleryPage, scroll = galleryScroll;
+    return () => showGallery(page, scroll);
+  };
+  const links = node('div', 'gallery-shortcuts');
+  for (const [label, glyph, run] of [
+    ['在线图包', 'folder', () => showPackSources(remember())],
+    ['外站找图', 'search', () => showTagGalleries('', remember())],
+    ['读图提词', 'image', () => readImagePrompts(remember())],
+  ]) {
+    const entry = button(label, 'soft compact', run);
+    entry.prepend(icon(glyph));
+    links.append(entry);
+  }
   galleryListActions(session);
 
   const loading = node('div', 'nai-gallery-loading', '正在读取本地图库…');
   loading.setAttribute('role', 'status');
-  body.append(loading);
+  body.append(links, loading);
 
   try {
     const listed = galleryUsesDesktop()
@@ -485,13 +497,12 @@ async function galleryLoad(session, requestedPage, requestedScroll) {
     if (!Array.isArray(listed?.items)) throw new Error('图库数据格式不正确。');
     const { items, total, bytes, page, pages } = listed;
 
-    body.replaceChildren();
+    body.replaceChildren(links);
+    screenBack = () => { galleryScroll = body.scrollTop; closeScreen(); };
     const heading = node('section', 'nai-gallery-heading');
     heading.append(
-      node('p', 'nai-gallery-eyebrow', '仅保存在此设备'),
       node('h2', '', `本地图库 · ${total} 张`),
-      node('p', 'nai-gallery-note', `图片与生成信息占用 ${galleryFormatBytes(bytes)}`),
-      node('p', 'nai-gallery-note', '新导入的图片只保存小预览。已经读取并保存的生成信息可离线查看。'),
+      node('p', 'nai-gallery-note', `本机占用 ${galleryFormatBytes(bytes)} · 新导入只保存预览和生成信息`),
     );
     body.append(heading);
     if (galleryUsesDesktop()) {
@@ -529,7 +540,7 @@ async function galleryLoad(session, requestedPage, requestedScroll) {
     body.scrollTop = galleryScroll;
   } catch (error) {
     if (session !== gallerySession || revision !== screenRevision) return;
-    body.replaceChildren();
+    body.replaceChildren(links);
     const failure = node('div', 'nai-gallery-empty nai-gallery-failure');
     failure.append(
       node('h2', '', '图库读取失败'),

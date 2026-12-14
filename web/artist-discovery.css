@@ -1,0 +1,133 @@
+/* Shared by the Android WebView and the Windows bundle. */
+#find-by-art {
+ display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex:none;
+ background:var(--tint);color:var(--accent-ink);border:1px solid var(--accent-line);
+ font-size:13px;min-height:42px;padding:0 12px;
+}
+#find-by-art svg {width:17px;height:17px}
+.screen.finding-artists .screen-inner {max-width:1160px}
+.screen.finding-artists .screen-body {padding:14px 20px 22px}
+.sd-layout {display:grid;grid-template-columns:minmax(0,1fr) 312px;gap:32px;align-items:start}
+.sd-layout button,.sd-tools button,.sd-tile button,.sd-full {touch-action:manipulation}
+.sd-heading,.sd-button,.sd-tools,.sd-refs {display:flex;align-items:center}
+.sd-heading {min-width:0;gap:8px;font-size:15px}
+.sd-heading h2 {font-size:24px;letter-spacing:-.6px;line-height:1.3;margin:0 auto 0 0}
+.sd-hint,.sd-note,.sd-progress,.sd-end {color:var(--muted);font-size:13px;line-height:1.6}
+.sd-hint {margin:0 0 12px}
+.sd-button {background:none;border:0;color:var(--accent-ink);justify-content:center;gap:5px;min-width:0;min-height:40px;white-space:nowrap;padding:0 7px;font-size:14px;font-weight:650}
+.sd-button svg {width:17px;height:17px}
+.sd-button:disabled {opacity:.46}
+.sd-button:focus-visible,.sd-art:focus-visible,.sd-zoom:focus-visible {outline:3px solid var(--accent);outline-offset:-3px}
+.sd-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
+.sd-end {grid-column:1/-1}
+.sd-tile {
+ position:relative;isolation:isolate;overflow:hidden;background:var(--sand);border-radius:17px;
+ height:clamp(164px,calc((100vh - 198px)/3),266px);min-width:0;
+}
+.sd-tile .sd-art,.sd-ref,.sd-full {
+ position:relative;overflow:hidden;display:block;height:100%;min-height:0;width:100%;padding:0;
+ border:0;border-radius:inherit;background:var(--sand);color:var(--muted);
+}
+.sd-art img,.sd-ref img {display:block;width:100%;height:100%;object-fit:cover;object-position:center 24%}
+.sd-crop {transform:scale(1.34);transform-origin:center 27%}
+.sd-art::after {content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(0deg,#07070be8,#07070b82 15%,transparent 36%)}
+.sd-art[data-failed]::after {opacity:.64}
+.sd-tile.sd-selected::after {content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 0 0 0 3px #ff937b}
+.sd-flag,.sd-caption,.sd-remove {position:absolute;color:#fff;pointer-events:none;user-select:none}
+.sd-flag {left:9px;top:9px;padding:4px 7px;border-radius:8px;font-size:12px;font-weight:700;background:#15141db8}
+.sd-flag:empty {display:none}
+.sd-selected .sd-flag {background:#ff947c;color:#321711}
+.sd-caption {bottom:12px;left:12px;right:38px;font-size:15px;font-weight:700;line-height:1.35;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-shadow:0 1px 5px #111}
+.sd-tile .artist-card-favorite,.sd-tile .sd-zoom {
+ background:none;color:white;position:absolute;top:0;right:0;min-width:0;min-height:0;height:44px;width:44px;
+ border:0;display:grid;place-items:center;padding:0;isolation:isolate;border-radius:50%;
+}
+.sd-tile .artist-card-favorite::before {content:"";position:absolute;inset:6px;border-radius:50%;background:#14131f88;z-index:-1}
+.sd-tile .artist-card-favorite[aria-pressed=true] {opacity:1;color:#ff947c}
+.sd-tile .artist-card-favorite svg,.sd-tile .sd-zoom svg {width:18px;height:18px;filter:drop-shadow(0 1px 3px #17171788)}
+.sd-tile .sd-zoom {top:auto;bottom:0}
+.sd-wait {font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.sd-panel {display:grid;position:sticky;top:0;gap:14px;background:var(--surface);border:1px solid var(--line);border-radius:21px;padding:15px 16px}
+.sd-progress {margin-left:auto;white-space:nowrap;font-size:12px}
+.sd-panel .sd-heading .sd-button {padding:0;min-height:34px;font-size:13px}
+.sd-refs {gap:8px}
+.sd-ref {border-radius:12px;aspect-ratio:1;width:calc((100% - 16px)/3);height:auto}
+.sd-ref.sd-empty {display:grid;place-items:center;border:1px dashed var(--muted);background:none;opacity:.68}
+.sd-ref .sd-wait {font-size:10px}
+.sd-remove {right:3px;top:3px;color:white;background:#18181cbb;border-radius:50%;width:19px;height:19px;font:17px/18px system-ui}
+.sd-modes {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-radius:12px;background:var(--paper);padding:3px}
+.sd-modes button {color:var(--muted);min-height:37px;border-radius:10px}
+.sd-modes [aria-pressed=true] {background:var(--tint);color:var(--accent-ink);font-weight:800}
+.sd-button.sd-go {width:100%;background:var(--accent);color:var(--on-accent);font-size:16px;min-height:49px}
+.sd-go svg {width:21px;height:21px}
+.sd-tools {flex-wrap:wrap;justify-content:space-around;gap:6px}
+.sd-panel .sd-tools {display:grid;grid-template-columns:repeat(2,1fr)}
+.sd-panel .sd-tools .sd-button {font-size:13px;padding:0 3px;background:var(--sand);color:var(--ink)}
+.sd-note {border-top:1px solid var(--line);padding-top:14px;margin:0}
+.sd-saved {gap:8px}
+.sd-saved .sd-tile {height:auto;aspect-ratio:.85}
+.sd-full {display:grid;place-items:center;height:auto;min-height:155px;background:#131318;border-radius:16px;margin:0 0 12px}
+.sd-full img {display:block;max-width:100%;max-height:49vh;object-fit:contain}
+@media (hover:hover) {
+ .sd-tile:hover .sd-art {filter:brightness(1.08)}
+ .sd-button:not(:disabled):hover,#find-by-art:hover {box-shadow:inset 0 0 0 1px var(--accent)}
+}
+@media (max-width:1050px) {
+ .sd-layout {gap:18px;grid-template-columns:minmax(0,1fr) 286px}
+ .sd-panel {padding:12px}
+ .sd-panel .sd-heading {font-size:14px}
+}
+@media (max-width:840px) {
+ .screen.finding-artists .screen-body {padding:0 12px;display:flex;flex-direction:column}
+ .sd-layout {display:flex;flex-direction:column;align-items:stretch;gap:10px;flex:1 0 auto;padding-top:6px}
+ .sd-results,.sd-panel {width:100%;max-width:604px;margin-inline:auto}
+ .sd-heading {font-size:14px;gap:7px}
+ .sd-heading h2 {font-size:19px;letter-spacing:-.5px}
+ .sd-heading .sd-button {padding:0 1px;gap:3px;font-size:12px;min-height:36px}
+ .sd-button svg {width:15px;height:15px}
+ .sd-hint {font-size:12px;margin:0 0 10px}
+ .sd-grid {gap:7px}
+ .sd-tile {height:clamp(min(28vw,160px),calc((100vh - 366px)/3),min(41vw,226px));border-radius:13px}
+ .sd-caption {bottom:9px;left:7px;right:33px;font-size:12px}
+ .sd-tile .artist-card-favorite,.sd-tile .sd-zoom {width:38px;height:38px}
+ .sd-tile .artist-card-favorite svg,.sd-tile .sd-zoom svg {height:16px;width:16px}
+ .sd-flag {top:6px;left:6px;padding:3px 5px;border-radius:7px;font-size:10px}
+ .sd-panel {
+   top:auto;bottom:0;z-index:1;grid-template-columns:auto minmax(0,1fr);padding:3px 0 max(10px,env(safe-area-inset-bottom));
+   margin-top:auto;border:none;border-top:1px solid var(--line);border-radius:0;background:var(--paper);gap:7px 12px;
+ }
+ .sd-panel .sd-heading {grid-column:1/-1;grid-row:1}
+ .sd-modes {grid-column:1/-1;grid-row:2;background:var(--surface)}
+ .sd-modes button {min-height:34px;font-size:13px}
+ .sd-refs {grid-column:1;grid-row:3;gap:6px}
+ .sd-ref {width:clamp(42px,13.6vw,56px);border-radius:10px}
+ .sd-remove {right:1px;top:1px;width:17px;height:17px;font-size:15px;line-height:16px}
+ .sd-button.sd-go {grid-column:2;grid-row:3;font-size:15px;min-height:43px}
+ .sd-panel .sd-tools {grid-column:1/-1;grid-row:4;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}
+ .sd-panel .sd-tools .sd-button {min-height:36px;font-size:12px;gap:3px;background:none}
+ .sd-note {display:none}
+}
+@media(max-aspect-ratio:7/13) and (max-width:840px){.sd-tile .sd-crop {transform:scale(1.19)}}
+@media(max-width:520px) {
+ #find-by-art {font-size:13px;min-height:39px;padding:0 9px}
+ #find-by-art svg {display:none}
+ .artist-browser .search-line {gap:6px}
+ .artist-browser .search {padding-inline:8px;gap:5px}
+ #artist-filter-toggle {padding-inline:8px}
+}
+@media(max-width:379px){
+ #artist-filter-toggle svg,.sd-panel .sd-tools svg {display:none}
+ .screen.finding-artists .screen-body {padding-inline:8px}
+ .sd-heading h2 {font-size:16px}
+ .sd-heading .sd-button {font-size:11px;gap:2px}
+ .sd-panel {gap:5px 8px}
+ .sd-grid {gap:5px}
+ .sd-caption {font-size:11px}
+ .sd-button.sd-go {font-size:13px}
+}
+@media (max-height:710px) and (max-width:840px){
+ .sd-tile {height:clamp(min(26vw,140px),calc((100vh - 344px)/3),min(39vw,207px))}
+ .sd-panel {gap:5px 8px}
+}
+@media (max-height:510px){.sd-panel {position:static}}
+@media (max-width:340px){.sd-heading .sd-button svg {display:none}}

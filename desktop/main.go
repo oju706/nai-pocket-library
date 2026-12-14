@@ -31,7 +31,7 @@ import (
 
 const (
 	appID       = "nai-pocket-library.desktop"
-	appVersion  = "1.3.34"
+	appVersion  = "1.3.35"
 	desktopPort = 17619
 
 	desktopWindowQuery        = "window"

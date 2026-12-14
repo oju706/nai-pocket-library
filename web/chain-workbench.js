@@ -623,22 +623,203 @@ function copyCurrentArtistChain() {
   if (value) copy(value);
 }
 
-function refreshArtistChainShortcuts() {
-  const shortcuts = byId('artist-discovery');
-  const open = shortcuts?.querySelector('.artist-chain-quick-open');
-  const quickCopy = shortcuts?.querySelector('.artist-chain-quick-copy');
-  if (!open || !quickCopy) return;
+// All editing surfaces share numeric validation, rounding and lock behaviour.
+function weightControls(item, onChange, setFeedback, showPresets = false) {
+  const weightGroup = node('div', 'artist-chain-weight');
+  const decrease = button('−', 'icon-button', () => updateWeight(item.weight - .1));
+  decrease.setAttribute('aria-label', `降低 ${item.tag} 的倍率`);
+  const weight = node('input', 'artist-chain-weight-input');
+  weight.type = 'number';
+  weight.inputMode = 'decimal';
+  weight.min = '0';
+  weight.max = '3';
+  weight.step = '0.01';
+  weight.value = artistChainWeightLabel(item.weight);
+  weight.disabled = item.locked;
+  weight.setAttribute('aria-label', `${item.tag} 的倍率，范围 0 到 3，最多两位小数`);
+  const increase = button('+', 'icon-button', () => updateWeight(item.weight + .1));
+  increase.setAttribute('aria-label', `提高 ${item.tag} 的倍率`);
+  const presets = node('div', 'artist-chain-weight-presets');
+  presets.setAttribute('role', 'group');
+  presets.setAttribute('aria-label', `${item.tag} 的常用倍率`);
+  const presetButtons = (showPresets ? [.7, 1, 1.3, 1.5] : []).map((value) => {
+    const preset = button(`${value.toFixed(1)}×`, 'soft artist-chain-weight-preset',
+      () => updateWeight(value));
+    preset.setAttribute('aria-label', `将 ${item.tag} 的倍率设为 ${value.toFixed(1)}`);
+    preset.setAttribute('aria-pressed', String(item.weight === value));
+    preset.disabled = item.locked;
+    presets.append(preset);
+    return [value, preset];
+  });
+  function updateWeight(next, { syncInput = true, announce = true } = {}) {
+    const numeric = Number(next);
+    if (item.locked || !Number.isFinite(numeric)) return;
+    item.weight = Math.min(3, Math.max(0, Math.round(numeric * 100) / 100));
+    if (syncInput) {
+      weight.value = artistChainWeightLabel(item.weight);
+      weight.removeAttribute('aria-invalid');
+    }
+    decrease.disabled = item.weight === 0;
+    increase.disabled = item.weight === 3;
+    for (const [value, preset] of presetButtons) {
+      preset.setAttribute('aria-pressed', String(item.weight === value));
+    }
+    onChange();
+    if (announce) setFeedback(`已将 ${item.tag} 设为 ${artistChainWeightLabel(item.weight)} 倍。`);
+  }
+  decrease.disabled = item.locked || item.weight === 0;
+  increase.disabled = item.locked || item.weight === 3;
+  weight.addEventListener('input', () => {
+    const raw = weight.value.trim();
+    if (!raw) return;
+    const next = Number(raw);
+    const valid = isArtistChainWeight(next);
+    weight.setAttribute('aria-invalid', String(!valid));
+    if (!valid) {
+      setFeedback(`倍率需在 0–3 之间，最多两位小数。当前仍保留 ${artistChainWeightLabel(item.weight)}。`, true);
+      return;
+    }
+    updateWeight(next, { syncInput: false });
+  });
+  weight.addEventListener('blur', () => {
+    weight.value = artistChainWeightLabel(item.weight);
+    weight.removeAttribute('aria-invalid');
+  });
+  weightGroup.append(decrease, weight, increase);
+  return { weightGroup, presets };
+}
+
+// Keep the reference on the live slot only. Never embed image data in a draft.
+const chainPhotos = new WeakMap();
+function rememberChainPhoto(item, card) {
+  const url = card?.photos?.[0]?.url;
+  if (url && !chainPhotos.has(item)) chainPhotos.set(item, url);
+}
+
+function chainThumbnail(item) {
+  const frame = node('span', 'chain-thumb');
+  frame.setAttribute('aria-hidden', 'true');
+  const url = chainPhotos.get(item);
+  if (url) {
+    const image = node('img');
+    image.alt = '';
+    image.loading = 'lazy';
+    image.decoding = 'async';
+    image.onerror = () => frame.replaceChildren(icon('artist'));
+    image.src = url;
+    frame.append(image);
+  } else frame.append(icon('artist'));
+  return frame;
+}
+
+function toggleQuickWeights(open = byId('quick-weights').hidden) {
+  const panel = byId('quick-weights');
+  const toggle = byId('artist-quick-toggle');
+  const { items, model } = currentArtistChain();
+  const shown = open && items.length > 0 && state.section === 'artist';
+  toggle.setAttribute('aria-expanded', String(shown));
+  toggle.querySelector('.dock-label').textContent = shown ? '收起权重' : '快调权重';
+  panel.hidden = !shown;
+  const position = panel.scrollTop;
+  panel.replaceChildren();
+  if (!shown) return;
+  const draft = loadArtistChainDraft();
+  const announce = (message, error) => { if (error) toast(message); };
+  for (const item of items) {
+    const row = node('div', 'quick-weight-row');
+    const name = node('strong', '', item.tag);
+    name.title = item.tag;
+    row.append(chainThumbnail(item), name);
+    if (item.locked || item.disabled) {
+      const status = item.disabled ? '已停用' : '已锁定';
+      row.append(button(status + ' · 去工作台', 'text-button', () => openArtistChainWorkbench({defaultModel: model})));
+    } else {
+      row.append(weightControls(item, () => {
+        pendingChainPicks.delete(item);
+        if (!persistArtistChainDraft(draft)) toast(artistChainStorageMessage);
+        for (const control of document.querySelectorAll('[data-chain-key]')) {
+          if (control.dataset.chainKey === item.key) updateChainCard(control);
+        }
+      }, announce).weightGroup);
+    }
+    panel.append(row);
+  }
+  panel.scrollTop = position;
+}
+
+function refreshPickThumbnails() {
+  const thumbnails = byId('pick-thumbs');
+  const picks = state.section === 'artist' ? currentArtistChain().items.filter((item) => !item.disabled).slice(-3) : [];
+  const urls = picks.map((item) => chainPhotos.get(item));
+  if (thumbnails.children.length === picks.length && urls.every((url, i) =>
+    thumbnails.children[i].querySelector('img')?.getAttribute('src') === url)) return;
+  thumbnails.replaceChildren(...picks.map(chainThumbnail));
+}
+
+function refreshArtistChainShortcuts({ browsing = false } = {}) {
   const { model, name, items } = currentArtistChain();
   const enabled = items.filter((item) => !item.disabled).length;
-  open.textContent = items.length ? `画风串 · ${items.length}` : '画风串';
-  open.title = `${model} · ${name} · ${enabled} 位启用`;
-  quickCopy.textContent = `复制 ${model} 画风串`;
-  quickCopy.title = `复制「${name}」中启用的画师标签`;
-  quickCopy.hidden = enabled === 0;
-  byId('artist-dock-status').textContent = `${model} · ${enabled}/${items.length} 启用`;
+  const badge = byId('chain-badge');
+  badge.hidden = !items.length;
+  badge.textContent = String(items.length);
+  byId('chain-nav').title = `${model} · ${name} · ${enabled} 位启用`;
+  byId('artist-dock').hidden = !items.length || state.section !== 'artist';
+  if (!byId('quick-weights').hidden && (!browsing || byId('artist-dock').hidden)) toggleQuickWeights(true);
+  if (!browsing) refreshPickThumbnails();
+  byId('artist-dock-status').textContent = enabled === items.length
+    ? `${model} · 已选 ${enabled} 位` : `${model} · 启用 ${enabled}/${items.length}`;
+  byId('artist-dock-open').title = `编辑 ${model} 画风串「${name}」`;
   const dockCopy = byId('artist-dock-copy');
   dockCopy.disabled = enabled === 0;
-  dockCopy.setAttribute('aria-label', quickCopy.title);
+  dockCopy.title = `复制「${name}」中启用的画师标签`;
+  if (!browsing) for (const control of document.querySelectorAll('[data-chain-key]')) updateChainCard(control);
+}
+
+// Only a new, untouched selection can be undone from the grid. Saved weights
+// and locked or disabled slots are edited in the workbench.
+const pendingChainPicks = new WeakSet();
+
+function updateChainCard(control) {
+  const draft = loadArtistChainDraft();
+  const model = control.dataset.chainModel || draft.selectedModel;
+  const selected = draft.drafts[model].find((entry) => entry.key === control.dataset.chainKey);
+  const canUndo = selected && pendingChainPicks.has(selected);
+  const label = !selected ? '加入画风串' : canUndo ? '取消加入' : '已加入，编辑画风串';
+  control.setAttribute('aria-label', `${label} · ${control.dataset.chainTitle} · ${model}`);
+  control.setAttribute('aria-pressed', String(Boolean(selected)));
+  control.title = label;
+  control.replaceChildren(icon(selected ? 'check' : 'plus'));
+}
+
+function chainCardControl(card) {
+  const tag = artistChainCardTag(card);
+  if (!tag) return null;
+  const control = button('加入画风串', 'artist-ticket-mix', () => {
+    const draft = loadArtistChainDraft();
+    const model = control.dataset.chainModel || draft.selectedModel;
+    const items = draft.drafts[model];
+    const index = items.findIndex((entry) => entry.key === control.dataset.chainKey);
+    if (index >= 0) {
+      if (!pendingChainPicks.has(items[index])) return openArtistChainWorkbench({ defaultModel: model });
+      items.splice(index, 1);
+    } else {
+      const result = enqueueArtistChainTag(draft, model, tag);
+      if (!result.added) return toast(result.error);
+      pendingChainPicks.add(result.item);
+      rememberChainPhoto(result.item, card);
+    }
+    draft.selectedModel = model;
+    if (!persistArtistChainDraft(draft)) toast(artistChainStorageMessage);
+    refreshArtistChainShortcuts();
+  });
+  control.dataset.chainTitle = card.title;
+  control.dataset.chainKey = artistTagKey(tag);
+  control.dataset.chainModel = artistModelSeries(card.model) || '';
+  const draft = loadArtistChainDraft();
+  const saved = draft.drafts[control.dataset.chainModel || draft.selectedModel].find((entry) => entry.key === control.dataset.chainKey);
+  if (saved) rememberChainPhoto(saved, card);
+  updateChainCard(control);
+  return control;
 }
 
 function activeArtistChainCopy(draft, model) {
@@ -748,6 +929,9 @@ function openArtistChainWorkbench({
   let activeModel = artistChainModels.includes(defaultModel) ? defaultModel
     : artistChainModels.includes(draft.selectedModel) ? draft.selectedModel : 'V5';
   draft.selectedModel = activeModel;
+  for (const model of artistChainModels) {
+    for (const entry of draft.drafts[model]) pendingChainPicks.delete(entry);
+  }
   const addition = addArtistCardsToChain(initialArtists, draft, activeModel, originalWeights);
   if (initialArtists.length) persistArtistChainDraft(draft);
 
@@ -860,7 +1044,7 @@ function openArtistChainWorkbench({
   normalizeButton.title = '保留已锁定的倍率，其余启用画师按比例调整。';
   const normalization = node('div', 'artist-chain-normalization');
   normalization.append(weightTotal, normalizeButton);
-  const copyButton = button('复制整串', 'primary artist-chain-copy-button', () => {
+  const copyButton = button('复制画风串', 'primary artist-chain-copy-button', () => {
     const value = artistChainPrompt(draft.drafts[activeModel]);
     if (value) copy(value);
   });
@@ -889,7 +1073,13 @@ function openArtistChainWorkbench({
     getStylePrompt: () => artistChainPrompt(draft.drafts[activeModel]),
     reopen: () => openArtistChainWorkbench({ back, defaultModel: activeModel }),
   });
-  workbench.append(intro, modelControls, testCharacter, copiesSection, layout, comparison);
+  const extraPanel = (label, ...contents) => {
+    const panel = node('details', 'chain-extra');
+    panel.append(node('summary', '', label), ...contents);
+    return panel;
+  };
+  const copiesPanel = extraPanel('管理草稿与 A/B/C 对比', copiesSection, comparison);
+  workbench.append(modelControls, layout, extraPanel('选角色试画风', testCharacter), copiesPanel, intro);
   body.append(workbench);
   const galleryButton = button('用当前画风串找图', 'soft', () => {
     const value = draft.drafts[activeModel].filter((item) => !item.disabled)
@@ -1051,7 +1241,8 @@ function openArtistChainWorkbench({
       title.append(node('strong', '', item.tag));
       if (item.locked) title.append(node('small', 'muted', '倍率已锁定'));
       tagDictionaryAppend(title, item.tag, () => row.isConnected && revision === screenRevision);
-      heading.append(title, node('small', 'muted', `第 ${index + 1} 位${item.disabled ? ' · 已停用' : ''}`));
+      rememberChainPhoto(item, preferredArtistRecord(catalog.index.get(item.key) || [], activeModel)?.card);
+      heading.append(chainThumbnail(item), title, node('small', 'muted', `第 ${index + 1} 位${item.disabled ? ' · 已停用' : ''}`));
       const controls = node('div', 'artist-chain-item-controls');
       const up = button('上移', 'soft compact', () => {
         if (!index) return;
@@ -1091,69 +1282,11 @@ function openArtistChainWorkbench({
       down.disabled = index === items.length - 1;
       controls.append(up, down, lock, toggle, remove);
 
-      const weightGroup = node('div', 'artist-chain-weight');
-      const decrease = button('−', 'icon-button', () => updateWeight(item.weight - .1));
-      decrease.setAttribute('aria-label', `降低 ${item.tag} 的倍率`);
-      const weight = node('input', 'artist-chain-weight-input');
-      weight.type = 'number';
-      weight.inputMode = 'decimal';
-      weight.min = '0';
-      weight.max = '3';
-      weight.step = '0.01';
-      weight.value = artistChainWeightLabel(item.weight);
-      weight.disabled = item.locked;
-      weight.setAttribute('aria-label', `${item.tag} 的倍率，范围 0 到 3，最多两位小数`);
-      const increase = button('+', 'icon-button', () => updateWeight(item.weight + .1));
-      increase.setAttribute('aria-label', `提高 ${item.tag} 的倍率`);
-      const presets = node('div', 'artist-chain-weight-presets');
-      presets.setAttribute('role', 'group');
-      presets.setAttribute('aria-label', `${item.tag} 的常用倍率`);
-      const presetButtons = [.7, 1, 1.3, 1.5].map((value) => {
-        const preset = button(`${value.toFixed(1)}×`, 'soft artist-chain-weight-preset',
-          () => updateWeight(value));
-        preset.setAttribute('aria-label', `将 ${item.tag} 的倍率设为 ${value.toFixed(1)}`);
-        preset.setAttribute('aria-pressed', String(item.weight === value));
-        preset.disabled = item.locked;
-        presets.append(preset);
-        return [value, preset];
-      });
-      function updateWeight(next, { syncInput = true, announce = true } = {}) {
-        const numeric = Number(next);
-        if (item.locked || !Number.isFinite(numeric)) return;
-        item.weight = Math.min(3, Math.max(0, Math.round(numeric * 100) / 100));
-        if (syncInput) {
-          weight.value = artistChainWeightLabel(item.weight);
-          weight.removeAttribute('aria-invalid');
-        }
-        decrease.disabled = item.weight === 0;
-        increase.disabled = item.weight === 3;
-        for (const [value, preset] of presetButtons) {
-          preset.setAttribute('aria-pressed', String(item.weight === value));
-        }
+      const { weightGroup, presets } = weightControls(item, () => {
         saveDraft();
         renderPreview();
         renderComparison();
-        if (announce) setFeedback(`已将 ${item.tag} 设为 ${artistChainWeightLabel(item.weight)} 倍。`);
-      }
-      decrease.disabled = item.locked || item.weight === 0;
-      increase.disabled = item.locked || item.weight === 3;
-      weight.addEventListener('input', () => {
-        const raw = weight.value.trim();
-        if (!raw) return;
-        const next = Number(raw);
-        const valid = isArtistChainWeight(next);
-        weight.setAttribute('aria-invalid', String(!valid));
-        if (!valid) {
-          setFeedback(`倍率需在 0–3 之间，最多两位小数。当前仍保留 ${artistChainWeightLabel(item.weight)}。`, true);
-          return;
-        }
-        updateWeight(next, { syncInput: false });
-      });
-      weight.addEventListener('blur', () => {
-        weight.value = artistChainWeightLabel(item.weight);
-        weight.removeAttribute('aria-invalid');
-      });
-      weightGroup.append(decrease, weight, increase);
+      }, setFeedback, true);
       row.append(heading, weightGroup, presets, controls);
       list.append(row);
     });
@@ -1294,6 +1427,11 @@ function openArtistChainWorkbench({
     if (revision !== screenRevision) return;
     catalog = promptArtistCatalog(koreanResults, { loading: catalogLoading, importedResults });
     if (catalogLoading) return;
+    draft.drafts[activeModel].forEach((item, index) => {
+      if (chainPhotos.has(item)) return;
+      rememberChainPhoto(item, preferredArtistRecord(catalog.index.get(item.key) || [], activeModel)?.card);
+      if (chainPhotos.has(item)) list.children[index]?.querySelector('.chain-thumb')?.replaceWith(chainThumbnail(item));
+    });
     add.disabled = false;
     catalogStatus.textContent = `已载入 ${number.format(catalog.index.size)} 个完整画师标签 · ${promptArtistCatalogNote(catalog)}。`;
     renderArtistChoices();
@@ -2630,6 +2768,6 @@ function renderArtistMixerScreen() {
 window.PocketApp = window.PocketApp || {};
 window.PocketApp.chain = Object.freeze({
   openArtistDrawScreen, openArtistChainWorkbench, currentArtistChain,
-  copyCurrentArtistChain, refreshArtistChainShortcuts,
+  copyCurrentArtistChain, refreshArtistChainShortcuts, refreshPickThumbnails, chainCardControl, toggleQuickWeights,
   openMixer: openArtistMixer, addToMixerPool, mixerModel: () => loadArtistMixerDraft().selectedModel,
 });
